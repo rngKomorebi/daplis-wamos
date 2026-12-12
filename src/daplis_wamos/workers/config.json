@@ -1,0 +1,125 @@
+{
+  "_readme": "Shared config for every wamos step. Lookup order for any key: the step's own section, then 'common', then the top level. Keys you leave out fall back to the script default.",
+
+  "pixel_chunking": {
+    "_description": "Reference only - no script reads this section. Five presets that cover the whole sensor (all 32,640 pairs) with about 6,500 pairs per run and no pair repeated. Pairs are built as q < w with q from pixels_left and w from pixels_right, so each run holds the pairs whose lower pixel is in its left chunk; key 'q_w', delta t = t_w - t_q. To run one, copy its two pixels_* lines over the ones in 'common'; the output folder is named <pixels_left>x<pixels_right>, e.g. histogram_data/27-57x0-255. Pair counts (before masking) are in each preset's _pairs.",
+
+    "chunk_1": {
+      "pixels_left": "0-26",
+      "pixels_right": "0-255"
+    },
+
+    "chunk_2": {
+      "pixels_left": "27-57",
+      "pixels_right": "0-255"
+    },
+
+    "chunk_3": {
+      "pixels_left": "58-93",
+      "pixels_right": "0-255"
+    },
+
+    "chunk_4": {
+      "pixels_left": "94-141",
+      "pixels_right": "0-255"
+    },
+
+    "chunk_5": {
+      "pixels_left": "142-255",
+      "pixels_right": "0-255"
+    }
+  },
+
+  "common": {
+    "_description": "Instrument + dataset identity. Read by every step. 'data_folder' hangs off 'base_dir', never off the execution directory; give it an absolute path to override base_dir entirely.",
+    "base_dir": "/home/kulkoser",
+    "data_folder": "2025.08.27,28,29-09.01",
+    "pixels_left": "0-26",
+    "pixels_right": "0-255",
+    "daughterboard_number": "B7d",
+    "motherboard_number": "#28",
+    "firmware_version": "2212b",
+    "timestamps": 1000,
+    "params_dir": "/home/kulkoser/LS2_params"
+  },
+
+  "step1_histogram_builder": {
+    "_description": "1_worker_histogram_builder.py - raw .dat -> histograms_<id>.npy. Parallel over files. Histogram memory and disk = pairs x (range_right - range_left)/17.86 ps x 4 bytes per worker; steps 3 and fit_combined only use +-20 ns. mem_budget_gb: the worker refuses to start if its estimated peak exceeds this. skip_existing: to rerun only failed workers, set true and submit again with the same NUM_WORKERS as the original run - workers whose histograms_<id>.npy exists exit at once. Cannot be combined with fresh_run.",
+    "delta_window": 50000.0,
+    "range_left": -25000.0,
+    "range_right": 25000.0,
+    "fresh_run": false,
+    "mem_budget_gb": 3.5,
+    "skip_existing": false
+  },
+
+  "step2_merger": {
+    "_description": "2_worker_merger.py - sums histograms_*.npy -> merged_histogram_data/histograms_merged_0.npy. Single job."
+  },
+
+  "final_merge": {
+    "_description": "_2_worker_final_merge.py - alternative to step 2: histograms_*.npy -> merged_histogram_data/final_histograms.npz (2D counts + pair_labels). Single job. expected_count > 0 polls until that many worker files appear.",
+    "expected_count": 0
+  },
+
+  "step3_fit_lmfit": {
+    "_description": "3_worker_fit_lmfit.py - per-pair Gaussian fit + plots. Parallel over pixel pairs. range_* here is the display window, not the build range in step 1.",
+    "range_left": -20000.0,
+    "range_right": 20000.0,
+    "coarse_factor": 1,
+    "fit_range_left": -10000,
+    "fit_range_right": 5000,
+    "mu_guess": 0.0,
+    "mu_window": 1000.0,
+    "sigma_min": 60.0,
+    "sigma_max": 200.0,
+    "c_window": 80.0,
+    "normalize": false,
+    "correct_histogram": true,
+    "rewrite": true
+  },
+
+  "fit_combined": {
+    "_description": "_3_worker_fit_combined.py - alternative to step 3: sums the delta-t columns named in 'combine_pairs' into one histogram and fits it once. Single job. 'combine_pairs' takes \"all\", a list of \"L_R\" labels, a list of [L, R] pairs, or {\"left\": \"51-53\", \"right\": \"151-153\"} for a cross product. Fit parameters mean the same as in step3_fit_lmfit.",
+    "combine_pairs": "all",
+    "output_tag": "combined",
+    "align_peaks": false,
+    "range_left": -20000.0,
+    "range_right": 20000.0,
+    "coarse_factor": 1,
+    "fit_range_left": -3000,
+    "fit_range_right": 3000,
+    "mu_guess": 0.0,
+    "mu_window": 1000.0,
+    "sigma_min": 60.0,
+    "sigma_max": 200.0,
+    "c_window": 80.0,
+    "normalize": false,
+    "correct_histogram": true,
+    "rewrite": true
+  },
+
+  "step4_combine_datasets": {
+    "_description": "4_worker_combine.py - unions + sums final_histograms.npz across several datasets. data_folders are resolved under base_dir; combined_name empty means auto-name from the folders.",
+    "data_folders": [],
+    "combined_name": ""
+  },
+
+  "step5_collect_fits": {
+    "_description": "5_worker_collect_fits.py - every step-3 {pix1}_{pix2}_fit_summary.pkl -> one <output_tag>.pkl ({'params': {column: array}, 'meta': {...}}; scalars only, no arrays) + pixel maps and 2-D histograms of the fit parameters. Single job. scope 'all' reads every histogram_data/<pix>/merged_histogram_data/results/fits/lmfit folder (output in histogram_data/results/fits/lmfit_collected), 'current' only the pixels_left x pixels_right one. maps: parameters drawn as pix1 x pix2 maps; hist2d: [x, y] parameter pairs. Parameters: C, C_err, mu, mu_err, sigma, sigma_err, bckg, bckg_err, chi2red, nfree, SNR. color_percentiles sets the colour scale / hist2d axis span only, nothing is filtered.",
+    "scope": "all",
+    "output_tag": "fit_summary_all",
+    "maps": ["sigma", "mu", "C", "SNR"],
+    "hist2d": [["mu", "sigma"], ["sigma", "SNR"]],
+    "hist2d_bins": 100,
+    "hist2d_log": false,
+    "color_percentiles": [1, 99],
+    "cmaps": {"mu": "RdBu_r"}
+  },
+
+  "senpop": {
+    "_description": "worker_senpop_builder.py (parallel over files) then worker_senpop_combiner.py (single job). num_of_chunks is only needed by the combiner if the builder's worker count cannot be inferred from the files on disk.",
+    "y_scale": "linear",
+    "expected_count": 0
+  }
+}

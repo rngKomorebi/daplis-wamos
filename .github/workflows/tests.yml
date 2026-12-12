@@ -1,0 +1,76 @@
+name: Tests
+
+on: [push, pull_request, workflow_dispatch]
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+# Read-only token: nothing here writes to the repository.
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Ruff
+        run: python -m pip install --upgrade pip "ruff==0.17.6" && python -m ruff check .
+
+  test:
+    name: pytest (${{ matrix.os }}, py${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # The cluster nodes run Linux; Windows is where the scripts are edited.
+        os: [ubuntu-latest, windows-latest]
+        # Every version the package claims support for in pyproject.toml.
+        # Keep these two lists in step when you add or drop a version.
+        python-version: ['3.9', '3.10', '3.11', '3.12']
+
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        # setuptools_scm derives the version from the tags; a shallow
+        # checkout has none.
+        fetch-depth: 0
+    - name: Set up Python ${{ matrix.python-version }}
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ matrix.python-version }}
+        cache: pip
+    - name: Install the package with test extras
+      run: python -m pip install --upgrade pip && python -m pip install -e ".[dev]"
+    - name: Run tests
+      run: python -m pytest -q
+
+  wheel:
+    name: pytest against the built wheel
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.11"
+        cache: pip
+    # Built and installed like a user gets it, so the tests load the worker
+    # scripts and config.json from what actually ships: a file left out of
+    # the package data fails here, where an editable install would hide it.
+    - name: Build and install the wheel
+      run: |
+        python -m pip install --upgrade pip build
+        python -m build --wheel
+        python -m pip install dist/*.whl "pytest>=7"
+    - name: Run tests
+      run: python -m pytest -q

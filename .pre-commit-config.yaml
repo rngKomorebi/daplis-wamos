@@ -1,0 +1,22 @@
+# archive/: reference copies of the pre-optimisation scripts, kept byte for
+# byte so they can be diffed against the live ones - never reformatted.
+exclude: ^archive/
+repos:
+-   repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v4.4.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-toml
+      - id: check-json
+      - id: check-merge-conflict
+-   repo: https://github.com/psf/black
+    rev: 23.1.0
+    hooks:
+    - id: black
+# The same linter and version as CI, so passing pre-commit means passing
+# the lint job
+-   repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.6
+    hooks:
+    - id: ruff

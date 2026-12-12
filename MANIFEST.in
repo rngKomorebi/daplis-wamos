@@ -1,0 +1,8 @@
+include src/daplis_wamos/workers/config.json
+
+# The pre-optimisation scripts, kept in the repository for comparison;
+# nothing imports them and they do not ship.
+prune archive
+
+# Audit reports are kept locally (gitignored); keep them out of the sdist too.
+prune audit

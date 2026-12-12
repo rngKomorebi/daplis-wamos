@@ -1,0 +1,16 @@
+# The workers run on Linux nodes, often as ./script.py: a CRLF shebang
+# ("python3\r") fails there. Keep text files LF in the repository and in
+# every checkout, whatever core.autocrlf says.
+* text=auto eol=lf
+*.py text eol=lf
+*.sh text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.toml text eol=lf
+*.yml text eol=lf
+
+*.npy binary
+*.npz binary
+*.dat binary
+*.png binary
+*.pkl binary

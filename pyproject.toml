@@ -1,0 +1,112 @@
+[build-system]
+requires = ["setuptools>=77", "wheel", "setuptools_scm>=8"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "daplis_wamos"
+dynamic = ["version"]
+description = "DAPLIS-WAMOS: LinoSPAD2 cluster analysis workers for the wamos master app"
+readme = "README.md"
+requires-python = ">=3.9"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [
+    { name = "Sergei Kulkov", email = "sergei.kulkov23@gmail.com" },
+]
+keywords = ["timestamp", "analysis", "LinoSPAD2", "cluster"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Operating System :: OS Independent",
+    "Topic :: Scientific/Engineering :: Physics",
+]
+
+# What the worker scripts import. Lower bounds only, as in daplis; the
+# cluster environment the scripts were developed on had daplis 1.4.0,
+# numpy 2.0.2, numba 0.60.0, lmfit 1.2.2 and matplotlib 3.9.4.
+dependencies = [
+    "daplis>=1.4.0",
+    "lmfit>=1.2.2",
+    "matplotlib>=3.9.0",
+    "numba>=0.60.0",
+    "numpy>=1.22.4",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7",
+    "ruff==0.17.6",
+    "build>=1.2",
+]
+
+[project.urls]
+Homepage = "https://github.com/rngKomorebi/daplis-wamos"
+Repository = "https://github.com/rngKomorebi/daplis-wamos"
+Issues = "https://github.com/rngKomorebi/daplis-wamos/issues"
+Changelog = "https://github.com/rngKomorebi/daplis-wamos/blob/main/CHANGELOG.md"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+# The worker scripts are standalone files the master app copies to a node
+# together with config.json; config.json is not a .py file, so it needs an
+# entry of its own to ship.
+"daplis_wamos.workers" = ["config.json"]
+
+[tool.setuptools_scm]
+# The version comes from the git tag. Only match well-formed release tags
+# ("v0.1.0"), as in daplis.
+git_describe_command = [
+    "git", "describe", "--dirty", "--tags", "--long", "--match", "v[0-9]*",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 88
+src = ["src", "tests"]
+# archive/: the pre-optimisation scripts, kept for comparison only - not
+# imported, not tested, not linted. audit/: local reports (gitignored).
+extend-exclude = ["archive", "audit"]
+
+[tool.ruff.lint]
+select = [
+    "E",    # pycodestyle errors
+    "F",    # pyflakes
+    "I",    # import sorting
+    "UP",   # pyupgrade
+    "B",    # bugbear
+    "D",    # pydocstyle
+    "W605", # invalid escape sequences: SyntaxWarning on Python 3.12+
+]
+ignore = [
+    "D105",  # magic methods need no docstring
+    "D107",  # __init__ is documented on the class
+    "D203",  # incompatible with D211
+    "D213",  # incompatible with D212
+    "E501",  # line length is handled by the formatter
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "numpy"
+
+[tool.ruff.lint.per-file-ignores]
+# Tests document themselves through their names; docstrings are optional.
+"tests/*" = ["D1"]
+# The workers came over from daplis-ca as they were. Until they are cleaned
+# up (duplication and lint), only the checks that catch
+# real errors - undefined names, syntax, invalid escapes - gate CI for them.
+# Remove entries from this list as each script is tidied.
+"src/daplis_wamos/workers/*" = [
+    "D", "I", "UP", "E", "B",
+    "F401",  # unused imports
+    "F541",  # f-string without placeholders
+    "F811",  # redefined import
+]
