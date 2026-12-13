@@ -64,7 +64,8 @@ def test_helper_copies_are_identical(helper):
     assert copies, f"{helper} is defined nowhere"
     reference = max(set(copies.values()), key=list(copies.values()).count)
     differing = sorted(
-        s for s, src in copies.items()
+        s
+        for s, src in copies.items()
         if src != reference and (helper, s) not in ALLOWED_VARIANTS
     )
     assert not differing, f"{helper} differs in {differing}"

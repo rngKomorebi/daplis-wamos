@@ -85,10 +85,7 @@ def combine(npz_paths: list, out_npz: Path):
         counts = np.load(str(path))["counts"]
         rows = np.array([label_to_idx[lbl] for lbl in labels], dtype=np.intp)
         combined_counts[rows] += counts
-        print(
-            f"  {path}\n"
-            f"    {len(labels)} pairs, total counts: {counts.sum():,}"
-        )
+        print(f"  {path}\n" f"    {len(labels)} pairs, total counts: {counts.sum():,}")
         del counts
 
     out_npz.parent.mkdir(parents=True, exist_ok=True)

@@ -24,9 +24,7 @@ from daplis.functions import utils
 from numba import njit
 
 
-def _load_mask(
-    daughterboard_number: str, motherboard_number: str, params_dir: Path
-):
+def _load_mask(daughterboard_number: str, motherboard_number: str, params_dir: Path):
     """Load pixel mask from the params directory passed at runtime."""
     masks_dir = params_dir / "masks"
     mask_files = glob.glob(
@@ -140,14 +138,12 @@ class DirectHistogramWorker:
             return
 
         try:
-            self.calibration_matrix, self.offset_array = (
-                cb.load_calibration_data(
-                    path_calibration_data,
-                    daughterboard_number,
-                    motherboard_number,
-                    firmware_version,
-                    True,
-                )
+            self.calibration_matrix, self.offset_array = cb.load_calibration_data(
+                path_calibration_data,
+                daughterboard_number,
+                motherboard_number,
+                firmware_version,
+                True,
             )
         except FileNotFoundError:
             raise FileNotFoundError(
@@ -163,9 +159,7 @@ class DirectHistogramWorker:
 
         self.calibration_loaded = True
 
-    def precompute_pixel_mappings(
-        self, pixels: List[List[int]], pix_coor: np.ndarray
-    ):
+    def precompute_pixel_mappings(self, pixels: List[List[int]], pix_coor: np.ndarray):
         """Pre-compute pixel-to-TDC mappings."""
         self.pixel_to_coords = {}
         for pixel in [x for sublist in pixels for x in sublist]:
@@ -226,21 +220,14 @@ class DirectHistogramWorker:
             for pixel, pix in members:
                 idx = np.flatnonzero(valid & (pix_in_tdc == pix))
                 if idx.size == 0:
-                    data_selected_pixels[pixel] = np.array(
-                        [], dtype=np.float64
-                    )
+                    data_selected_pixels[pixel] = np.array([], dtype=np.float64)
                     continue
 
                 data_cut = ts_row[idx]
                 # Cycle offset of each hit: cycle index * cycle length
-                offsets = (idx // timestamps).astype(np.int64) * int(
-                    cycle_length
-                )
+                offsets = (idx // timestamps).astype(np.int64) * int(cycle_length)
 
-                if (
-                    self.calibration_loaded
-                    and self.calibration_matrix is not None
-                ):
+                if self.calibration_loaded and self.calibration_matrix is not None:
                     coarse = (data_cut // 140) * 2500
                     fine_idx = data_cut % 140
                     fine = self.calibration_matrix[pixel, fine_idx]
@@ -251,9 +238,7 @@ class DirectHistogramWorker:
                 data_cut = (data_cut + offsets).astype(np.float64)
                 # The sliding window needs sorted input on both sides of a
                 # pair; sort once per pixel instead of once per pair.
-                if data_cut.size > 1 and not np.all(
-                    data_cut[:-1] <= data_cut[1:]
-                ):
+                if data_cut.size > 1 and not np.all(data_cut[:-1] <= data_cut[1:]):
                     data_cut.sort()
                 data_selected_pixels[pixel] = data_cut
 
@@ -299,9 +284,7 @@ class DirectHistogramWorker:
             ts_w = data_selected_pixels.get(w)
             if ts_q is None or ts_w is None or ts_q.size == 0 or ts_w.size == 0:
                 continue
-            _accumulate_pair(
-                ts_q, ts_w, window, self.bins, self.histograms[row]
-            )
+            _accumulate_pair(ts_q, ts_w, window, self.bins, self.histograms[row])
 
         if self.histograms.size and self.histograms.max() > self.COUNT_LIMIT:
             raise OverflowError(
@@ -340,9 +323,7 @@ class DirectHistogramWorker:
         print(f"Saved {len(out)} non-empty pairs to {output_path}")
 
     @staticmethod
-    def estimate_memory_mb(
-        n_pairs: int, n_bins: int, file_bytes: int
-    ) -> float:
+    def estimate_memory_mb(n_pairs: int, n_bins: int, file_bytes: int) -> float:
         """Rough peak for one worker: histograms + one raw file + its hits.
 
         Hits are float64, at most two per raw uint32 word when every pixel
@@ -409,17 +390,14 @@ class DirectHistogramWorker:
 
         # Fresh run: remove only this worker's output file
         if fresh_run:
-            worker_file = os.path.join(
-                output_dir, f"histograms_{worker_id}.npy"
-            )
+            worker_file = os.path.join(output_dir, f"histograms_{worker_id}.npy")
             if os.path.exists(worker_file):
                 os.remove(worker_file)
 
         # Get files and split among workers
         data_dir = os.path.abspath(path)
         files_all = sorted(
-            os.path.basename(f)
-            for f in glob.glob(os.path.join(data_dir, "*.dat"))
+            os.path.basename(f) for f in glob.glob(os.path.join(data_dir, "*.dat"))
         )
         files_all = np.array_split(files_all, num_of_chunks)
         files_all = files_all[worker_id]
@@ -513,16 +491,12 @@ class DirectHistogramWorker:
                 f"peak RSS {_peak_rss_mb():.0f} MB"
             )
 
-        print(
-            f"Processed {len(files_all)} files in {time.time() - t_start:.0f} s"
-        )
+        print(f"Processed {len(files_all)} files in {time.time() - t_start:.0f} s")
 
         # ============================================================
         # Save final histograms
         # ============================================================
-        self.save_histograms(
-            output_dir, worker_id, pixels, range_left, range_right
-        )
+        self.save_histograms(output_dir, worker_id, pixels, range_left, range_right)
 
 
 # ============================================================================
@@ -630,9 +604,7 @@ def _route_outputs(sources, local_dir=None, global_dir=None, global_subdir=""):
     The canonical copy always stays in the legacy data folder; these are the
     extra copies the DAPLIS UI and the next pipeline step read.
     """
-    sources = [
-        _Path(s) for s in sources if s is not None and _Path(s).exists()
-    ]
+    sources = [_Path(s) for s in sources if s is not None and _Path(s).exists()]
     if not sources:
         return
     if local_dir:
@@ -722,8 +694,7 @@ if __name__ == "__main__":
 
     print("=" * 70)
     print(
-        f"DAPLIS: HISTOGRAM BUILDER {env['worker_id']}/"
-        f"{env['num_of_chunks'] - 1}"
+        f"DAPLIS: HISTOGRAM BUILDER {env['worker_id']}/" f"{env['num_of_chunks'] - 1}"
     )
     print("=" * 70)
     print(f"Data:   {single_worker_path}")

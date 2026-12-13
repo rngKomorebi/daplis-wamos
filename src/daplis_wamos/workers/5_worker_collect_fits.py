@@ -147,9 +147,7 @@ def plot_map(cols, param, out_path, percentiles, cmap):
     cbar.ax.tick_params(labelsize=20)
     ax.set_xlabel("Pixel 2 (-)", fontsize=24)
     ax.set_ylabel("Pixel 1 (-)", fontsize=24)
-    ax.set_title(
-        f"{param}: {np.isfinite(vals).sum()} pairs", fontsize=24
-    )
+    ax.set_title(f"{param}: {np.isfinite(vals).sum()} pairs", fontsize=24)
     ax.tick_params(labelsize=20)
     fig.savefig(out_path)
     fig.clear()
@@ -218,9 +216,7 @@ def run_collect(
 
     found, n_dupes = find_summaries(fit_dirs)
     if not found:
-        raise FileNotFoundError(
-            "No *_fit_summary.pkl files found. Run step 3 first."
-        )
+        raise FileNotFoundError("No *_fit_summary.pkl files found. Run step 3 first.")
     print(f"Found {len(found)} pairs ({n_dupes} duplicates resolved by mtime)")
 
     cols, n_failed = collect(found)
@@ -271,10 +267,7 @@ def run_collect(
             written.append(path)
             print(f"✓ 2-D histogram {path}")
 
-    print(
-        f"Complete — pairs={n_pairs}, failed={n_failed}, "
-        f"duplicates={n_dupes}"
-    )
+    print(f"Complete — pairs={n_pairs}, failed={n_failed}, " f"duplicates={n_dupes}")
     return written
 
 
@@ -412,15 +405,16 @@ if __name__ == "__main__":
     hist_root = _histogram_root(config)
     # Step 3 writes next to the merged histogram it reads:
     # <pix>/merged_histogram_data/results/fits/lmfit
-    fits_subdir = _os.path.join(
-        "merged_histogram_data", "results", "fits", "lmfit"
-    )
+    fits_subdir = _os.path.join("merged_histogram_data", "results", "fits", "lmfit")
     scope = str(_cfg(config, "scope", "all")).strip().lower()
 
     if scope == "all":
         # Every <pixel range> folder that step 3 has run in.
         fit_dirs = sorted(
-            (d, _Path(d).parents[3].name)  # <pix>/merged_histogram_data/results/fits/lmfit
+            (
+                d,
+                _Path(d).parents[3].name,
+            )  # <pix>/merged_histogram_data/results/fits/lmfit
             for d in glob(_os.path.join(hist_root, "*", fits_subdir))
             if _os.path.isdir(d)
         )

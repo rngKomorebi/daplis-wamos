@@ -29,9 +29,7 @@ matplotlib.use("Agg")
 def _chunk_sizes(n_files: int, num_of_chunks: int) -> np.ndarray:
     """Return the number of files assigned to each worker (mirrors np.array_split)."""
     base, remainder = divmod(n_files, num_of_chunks)
-    return np.array(
-        [base + (1 if i < remainder else 0) for i in range(num_of_chunks)]
-    )
+    return np.array([base + (1 if i < remainder else 0) for i in range(num_of_chunks)])
 
 
 def combine_and_plot(
@@ -107,7 +105,9 @@ def combine_and_plot(
     combined_rate = rate_weighted_sum / n_files
     n_pixels = len(combined_rate)
 
-    print(f"Combined {len(npy_files)} workers | {n_files} .dat files | {n_pixels} pixels")
+    print(
+        f"Combined {len(npy_files)} workers | {n_files} .dat files | {n_pixels} pixels"
+    )
 
     # --- Plot ---
     pixels = np.arange(n_pixels)

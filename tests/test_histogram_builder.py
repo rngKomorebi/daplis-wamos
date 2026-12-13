@@ -32,11 +32,10 @@ def _reference(files, pixels, worker, window, cycle_length):
         for p in sorted(set(left) | set(right)):
             tdc, pos = p // 4, p % 4  # 2212b layout
             row = raw[:, tdc, :]
-            cyc, _ = np.nonzero(
-                (row >= 0x80000000) & (((row >> 28) & 0x3) == pos)
-            )
-            code = (row[(row >= 0x80000000) & (((row >> 28) & 0x3) == pos)]
-                    & 0xFFFFFFF).astype(np.int64)
+            cyc, _ = np.nonzero((row >= 0x80000000) & (((row >> 28) & 0x3) == pos))
+            code = (
+                row[(row >= 0x80000000) & (((row >> 28) & 0x3) == pos)] & 0xFFFFFFF
+            ).astype(np.int64)
             t = (
                 (code // 140) * 2500
                 + worker.calibration_matrix[p, code % 140]
@@ -81,7 +80,9 @@ def test_histograms_match_brute_force_reference(step1, tmp_path, rng):
     out = np.load(out_dir / "histograms_0.npy", allow_pickle=True).item()
 
     # Masked pixels are gone from both groups, as step 1 does it
-    mask = set(np.genfromtxt(daplis_params_dir() / "masks" / f"mask_{DB}_{MB}.txt").astype(int))
+    mask = set(
+        np.genfromtxt(daplis_params_dir() / "masks" / f"mask_{DB}_{MB}.txt").astype(int)
+    )
     left = [p for p in range(0, 8) if p not in mask]
     right = [p for p in range(0, 40) if p not in mask]
 

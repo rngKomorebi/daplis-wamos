@@ -198,8 +198,10 @@ if __name__ == "__main__":
     data_path = _os.path.join(_data_root(config), data_folder)
 
     print("=" * 70)
-    print(f"DAPLIS: SENSOR POPULATION BUILDER {env['worker_id']}/"
-          f"{env['num_of_chunks'] - 1}")
+    print(
+        f"DAPLIS: SENSOR POPULATION BUILDER {env['worker_id']}/"
+        f"{env['num_of_chunks'] - 1}"
+    )
     print("=" * 70)
     print(f"Data:   {data_path}")
     print(f"Output: {data_path}/senpop_data/")
@@ -218,6 +220,4 @@ if __name__ == "__main__":
     out_npy = _os.path.join(
         data_path, "senpop_data", f"{env['worker_id']}_senpop_numbers.npy"
     )
-    _route_outputs(
-        [out_npy], env["local_dir"], env["global_dir"], "senpop_data"
-    )
+    _route_outputs([out_npy], env["local_dir"], env["global_dir"], "senpop_data")

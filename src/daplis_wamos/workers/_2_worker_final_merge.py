@@ -65,9 +65,7 @@ def merge_on_cluster(histogram_path, expected_count=0):
     histogram_files = sorted(glob("histograms_*.npy"))
 
     if len(histogram_files) == 0:
-        print(
-            f"ERROR: No histograms_*.npy files found in {histogram_path}"
-        )
+        print(f"ERROR: No histograms_*.npy files found in {histogram_path}")
         sys.exit(1)
 
     print(f"Found {len(histogram_files)} histogram files to merge\n")
@@ -82,9 +80,7 @@ def merge_on_cluster(histogram_path, expected_count=0):
     n_wrong_shape = 0
 
     for idx, file in enumerate(histogram_files):
-        print(
-            f"  Adding {file}... ({idx+1}/{len(histogram_files)})", end="\r"
-        )
+        print(f"  Adding {file}... ({idx+1}/{len(histogram_files)})", end="\r")
         data = np.load(file, allow_pickle=True).item()
 
         # Extract bins from first file
@@ -92,9 +88,7 @@ def merge_on_cluster(histogram_path, expected_count=0):
             first_pair = next(iter(data))
             bins = np.array(data[first_pair]["bins"])
             n_bins = len(bins) - 1
-            print(
-                f"\n  Bins: {n_bins} bins from {bins[0]:.0f} to {bins[-1]:.0f} ps"
-            )
+            print(f"\n  Bins: {n_bins} bins from {bins[0]:.0f} to {bins[-1]:.0f} ps")
 
         for pair, hist_data in data.items():
             counts = hist_data["counts"]

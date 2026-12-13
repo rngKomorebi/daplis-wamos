@@ -131,14 +131,14 @@ def run_analysis(
     print("=" * 70)
 
     # ------------------------------------------------------------------ load
-    
+
     # Load the DAPLIS Phase 2 dictionary format
     try:
         data = _open_merged(npz_path)
     except Exception as e:
         print(f"Worker {worker_id}: CRITICAL ERROR loading merged data: {e}")
         return
-        
+
     pair_labels = list(data.keys())
 
     if not pair_labels:
@@ -147,7 +147,7 @@ def run_analysis(
 
     # Extract bins from the first pair (they are identical across all pairs)
     bins = np.array(data[pair_labels[0]]["bins"])
-    
+
     chunks = np.array_split(pair_labels, num_of_chunks)
     my_pairs = chunks[worker_id]
 
@@ -213,9 +213,7 @@ def run_analysis(
                 corr = np.mean(np.vstack(correction_rows), axis=0)
                 nblocks = counts.size // win_bins
                 if nblocks > 0:
-                    head = counts[: nblocks * win_bins].reshape(
-                        nblocks, win_bins
-                    )
+                    head = counts[: nblocks * win_bins].reshape(nblocks, win_bins)
                     tail = counts[nblocks * win_bins :]
                     counts = np.concatenate([(head * corr).reshape(-1), tail])
 
@@ -234,13 +232,9 @@ def run_analysis(
         # -------------------------------------------------------------- coarse binning
         if coarse_factor > 1:
             n = (counts.size // coarse_factor) * coarse_factor
-            coarse_counts = np.add.reduceat(
-                counts[:n], np.arange(0, n, coarse_factor)
-            )
+            coarse_counts = np.add.reduceat(counts[:n], np.arange(0, n, coarse_factor))
             coarse_centers = (
-                np.add.reduceat(
-                    shifted_centers[:n], np.arange(0, n, coarse_factor)
-                )
+                np.add.reduceat(shifted_centers[:n], np.arange(0, n, coarse_factor))
                 / coarse_factor
             )
             bar_width = bw * coarse_factor
@@ -268,7 +262,7 @@ def run_analysis(
         ax.set_xlim(range_left, range_right)
         fig.savefig(str(out_dir / f"{fig_name}_corrected.png"))
         fig.clear()
-        
+
         # -------------------------------------------------------------- PLATFORM ROUTING (PART 1)
         src_hist = out_dir / f"{fig_name}_corrected.png"
         if local_dir:
@@ -290,17 +284,21 @@ def run_analysis(
         raw_fit = counts_raw[mask_fit]
 
         # Display-window slice — coarse-factored to match the fit plot
-        mask_disp = (shifted_centers >= range_left) & (
-            shifted_centers <= range_right
-        )
+        mask_disp = (shifted_centers >= range_left) & (shifted_centers <= range_right)
         x_disp = shifted_centers[mask_disp]
         y_disp = counts[mask_disp]
         del counts, counts_raw, shifted_centers
 
         if coarse_factor > 1:
             nd = (y_disp.size // coarse_factor) * coarse_factor
-            y_disp = np.add.reduceat(y_disp[:nd], np.arange(0, nd, coarse_factor)) / coarse_factor
-            x_disp = np.add.reduceat(x_disp[:nd], np.arange(0, nd, coarse_factor)) / coarse_factor
+            y_disp = (
+                np.add.reduceat(y_disp[:nd], np.arange(0, nd, coarse_factor))
+                / coarse_factor
+            )
+            x_disp = (
+                np.add.reduceat(x_disp[:nd], np.arange(0, nd, coarse_factor))
+                / coarse_factor
+            )
 
         if x_fit.size == 0 or y_fit.size == 0:
             n_done += 1
@@ -312,13 +310,11 @@ def run_analysis(
             y_fit = y_fit[:m]
             raw_fit = raw_fit[:m]
             y_fit = (
-                np.add.reduceat(y_fit, np.arange(0, m, coarse_factor))
-                / coarse_factor
+                np.add.reduceat(y_fit, np.arange(0, m, coarse_factor)) / coarse_factor
             )
             raw_fit = np.add.reduceat(raw_fit, np.arange(0, m, coarse_factor))
             x_fit = (
-                np.add.reduceat(x_fit, np.arange(0, m, coarse_factor))
-                / coarse_factor
+                np.add.reduceat(x_fit, np.arange(0, m, coarse_factor)) / coarse_factor
             )
 
         # Poisson weights from raw (pre-normalization) counts
@@ -436,7 +432,7 @@ def run_analysis(
         )
         fig_fit.savefig(str(out_dir / f"{fig_name}_lmfit.png"))
         fig_fit.clear()
-        
+
         # -------------------------------------------------------------- PLATFORM ROUTING (PART 2)
         files_to_route = [f"{fig_name}_lmfit.png", f"{fig_name}_fit_summary.pkl"]
         for fname in files_to_route:

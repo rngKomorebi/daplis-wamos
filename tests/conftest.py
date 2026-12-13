@@ -52,9 +52,9 @@ def write_dat(
             n = int(rng.integers(timestamps // 2, timestamps + 1))
             codes = np.sort(rng.integers(0, cycle_codes, n)).astype(np.uint32)
             pix = rng.integers(0, 4, n).astype(np.uint32)
-            words[c, tdc, :n] = (np.uint32(1) << np.uint32(31)) | (
-                pix << np.uint32(28)
-            ) | codes
+            words[c, tdc, :n] = (
+                (np.uint32(1) << np.uint32(31)) | (pix << np.uint32(28)) | codes
+            )
         # Correlated hits: copy pixel q's first codes into pixel w, + delay
         k = 5
         q_codes = rng.integers(0, cycle_codes - delay_codes - 4, k)
@@ -64,9 +64,11 @@ def write_dat(
         ):
             row = words[c, tdc]
             valid = row[row >= 0x80000000]
-            extra = (np.uint32(1) << np.uint32(31)) | (
-                np.uint32(pixel) << np.uint32(28)
-            ) | cc.astype(np.uint32)
+            extra = (
+                (np.uint32(1) << np.uint32(31))
+                | (np.uint32(pixel) << np.uint32(28))
+                | cc.astype(np.uint32)
+            )
             merged = np.concatenate([valid, extra])[:timestamps]
             merged = merged[np.argsort(merged & 0xFFFFFFF, kind="stable")]
             row[:] = 0

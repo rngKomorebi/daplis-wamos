@@ -342,9 +342,7 @@ def run_combined_fit(
     # -------------------------------------------------------------- histogram plot
     if coarse_factor > 1:
         n = (combined.size // coarse_factor) * coarse_factor
-        coarse_counts = np.add.reduceat(
-            combined[:n], np.arange(0, n, coarse_factor)
-        )
+        coarse_counts = np.add.reduceat(combined[:n], np.arange(0, n, coarse_factor))
         coarse_centers = (
             np.add.reduceat(bin_centers[:n], np.arange(0, n, coarse_factor))
             / coarse_factor
@@ -405,13 +403,9 @@ def run_combined_fit(
         x_fit = x_fit[:m]
         y_fit = y_fit[:m]
         raw_fit = raw_fit[:m]
-        y_fit = (
-            np.add.reduceat(y_fit, np.arange(0, m, coarse_factor)) / coarse_factor
-        )
+        y_fit = np.add.reduceat(y_fit, np.arange(0, m, coarse_factor)) / coarse_factor
         raw_fit = np.add.reduceat(raw_fit, np.arange(0, m, coarse_factor))
-        x_fit = (
-            np.add.reduceat(x_fit, np.arange(0, m, coarse_factor)) / coarse_factor
-        )
+        x_fit = np.add.reduceat(x_fit, np.arange(0, m, coarse_factor)) / coarse_factor
 
     # Poisson weights from the summed raw counts, before normalization
     with np.errstate(divide="ignore", invalid="ignore"):
@@ -431,16 +425,12 @@ def run_combined_fit(
     params = lm_model.make_params(
         C=dict(value=bckg_est * (c_frac * 0.5), min=-c_bound, max=c_bound),
         mu=dict(value=mu_init, min=mu_guess - mu_window, max=mu_guess + mu_window),
-        sigma=dict(
-            value=0.5 * (sigma_min + sigma_max), min=sigma_min, max=sigma_max
-        ),
+        sigma=dict(value=0.5 * (sigma_min + sigma_max), min=sigma_min, max=sigma_max),
         bckg=dict(value=bckg_est, min=0.0),
     )
 
     try:
-        result = lm_model.fit(
-            y_fit, params, x=x_fit, weights=fit_weights, max_nfev=200
-        )
+        result = lm_model.fit(y_fit, params, x=x_fit, weights=fit_weights, max_nfev=200)
     except Exception as exc:
         print(f"CRITICAL ERROR: could not fit the combined histogram: {exc}")
         return
