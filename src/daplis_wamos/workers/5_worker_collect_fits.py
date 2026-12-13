@@ -170,6 +170,11 @@ def plot_hist2d(cols, p_x, p_y, out_path, bins, log_scale, percentiles):
     if x_lo is not None and y_lo is not None:
         span = [[x_lo, x_hi], [y_lo, y_hi]]
 
+    # hist2d drops the points outside the span; count the ones drawn
+    n_drawn = x.size
+    if span is not None:
+        n_drawn = int(np.sum((x >= x_lo) & (x <= x_hi) & (y >= y_lo) & (y <= y_hi)))
+
     fig = _Figure(figsize=(14, 12))
     _FigureCanvasAgg(fig)
     ax = fig.add_subplot(111)
@@ -187,7 +192,10 @@ def plot_hist2d(cols, p_x, p_y, out_path, bins, log_scale, percentiles):
     cbar.ax.tick_params(labelsize=20)
     ax.set_xlabel(_label(p_x), fontsize=24)
     ax.set_ylabel(_label(p_y), fontsize=24)
-    ax.set_title(f"{p_y} vs {p_x}: {x.size} pairs", fontsize=24)
+    title = f"{p_y} vs {p_x}: {n_drawn} pairs"
+    if n_drawn < x.size:
+        title += f" ({x.size - n_drawn} outside the percentile span)"
+    ax.set_title(title, fontsize=24)
     ax.tick_params(labelsize=20)
     fig.savefig(out_path)
     fig.clear()
@@ -242,7 +250,7 @@ def run_collect(
             fh,
         )
     written.append(pkl_path)
-    print(f"✓ Saved {n_pairs} pairs to {pkl_path}")
+    print(f"OK: saved {n_pairs} pairs to {pkl_path}")
 
     params = [c for c in cols if c not in ("pix1", "pix2", "folder")]
 
@@ -253,7 +261,7 @@ def run_collect(
         path = os.path.join(out_dir, f"{output_tag}_map_{p}.png")
         plot_map(cols, p, path, color_percentiles, cmaps.get(p, "viridis"))
         written.append(path)
-        print(f"✓ Map {path}")
+        print(f"OK: map {path}")
 
     for pair in hist2d:
         p_x, p_y = pair
@@ -265,7 +273,7 @@ def run_collect(
             cols, p_x, p_y, path, hist2d_bins, hist2d_log, color_percentiles
         ):
             written.append(path)
-            print(f"✓ 2-D histogram {path}")
+            print(f"OK: 2-D histogram {path}")
 
     print(f"Complete — pairs={n_pairs}, failed={n_failed}, " f"duplicates={n_dupes}")
     return written
@@ -279,14 +287,16 @@ CONFIG_SECTION = "step5_collect_fits"
 # ============================================================================
 # Every wamos script is self-contained: it carries its own copy of these
 # helpers so the master app can ship a single .py plus config.json to a node.
+# The copies must stay identical (tests/test_handshake.py checks them).
 #
 #   WORKER_ID          — index of this worker (0-based)
 #   NUM_WORKERS        — total number of workers in this step
 #   LOCAL_OUTPUT_PATH  — per-job folder the platform watches for telemetry
-#   GLOBAL_OUTPUT_PATH — shared batch folder consumed by the next step
+#   GLOBAL_OUTPUT_PATH — batch folder that receives an export copy of each
+#                        step's outputs; no step reads its input from there
 #
-# Everything else comes from config.json in the current working directory,
-# which is also where the data folder and params live.
+# Everything else comes from config.json in the current working directory.
+# The data lives under base_dir (an absolute path), never next to the script.
 # ============================================================================
 
 import json as _json
@@ -302,7 +312,7 @@ def _load_config(script_dir):
     if not _os.path.exists(cfg_path):
         print(f"CRITICAL ERROR: Configuration file not found at {cfg_path}")
         _sys.exit(1)
-    with open(cfg_path, "r") as fh:
+    with open(cfg_path, encoding="utf-8") as fh:
         return _json.load(fh)
 
 
@@ -320,14 +330,25 @@ def _cfg(config, key, default=None, section=CONFIG_SECTION):
 
 
 def _parse_range(s):
-    """'0-255' -> [0..255];  '22,23,24' -> [22, 23, 24];  list -> list."""
+    """Pixel list from config: '0-255', '22,23,24', '0-3,7', '5', 5, a list.
+
+    None and '' give an empty list.
+    """
+    if s is None:
+        return []
     if isinstance(s, (list, tuple)):
         return [int(x) for x in s]
-    s = str(s)
-    if "," in s:
-        return [int(x.strip()) for x in s.split(",")]
-    start, end = s.split("-")
-    return list(range(int(start), int(end) + 1))
+    out = []
+    for part in str(s).split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if "-" in part:
+            start, end = part.split("-")
+            out.extend(range(int(start), int(end) + 1))
+        else:
+            out.append(int(part))
+    return out
 
 
 def _to_bool(v):
@@ -336,35 +357,76 @@ def _to_bool(v):
     return str(v).strip().lower() in ("true", "1", "yes", "on")
 
 
+def _range_text(values):
+    """[0, 1, 2, 5, 7, 8] -> '0-2,5,7-8' (sorted, repeats dropped)."""
+    runs = []
+    for v in sorted({int(v) for v in values}):
+        if runs and v == runs[-1][1] + 1:
+            runs[-1][1] = v
+        else:
+            runs.append([v, v])
+    return ",".join(f"{a}-{b}" if b > a else f"{a}" for a, b in runs)
+
+
+def _pixels_tag(left, right):
+    """Folder name of a pixel selection: '<left>x<right>' as _range_text.
+
+    A contiguous range keeps the name it always had ('0-26x0-255'); any
+    other selection gets a name of its own ('0,26x0-255'), so two selections
+    never share a folder. A name over 80 characters becomes the outer pixels
+    plus a hash of the full name.
+    """
+    name = f"{_range_text(left)}x{_range_text(right)}"
+    if len(name) > 80:
+        import hashlib
+
+        digest = hashlib.sha1(name.encode()).hexdigest()[:10]
+        name = f"{min(left)}-{max(left)}x{min(right)}-{max(right)}_{digest}"
+    return name
+
+
 def _pixel_dirname(config):
-    """Rebuild the '<L0>-<L1>x<R0>-<R1>' folder name written by step 1."""
-    left = _parse_range(_cfg(config, "pixels_left"))
-    right = _parse_range(_cfg(config, "pixels_right"))
-    return f"{left[0]}-{left[-1]}x{right[0]}-{right[-1]}"
+    """The '<left>x<right>' folder step 1 writes for the configured pixels."""
+    return _pixels_tag(
+        _parse_range(_cfg(config, "pixels_left")),
+        _parse_range(_cfg(config, "pixels_right")),
+    )
 
 
 def _data_root(config):
-    """Absolute root the data folder sits under.
+    """base_dir: the absolute folder every data folder hangs off.
 
-    Data paths never resolve against the execution directory: a bare
-    ``data_folder`` hangs off this root, an absolute one is used verbatim.
+    Required: data paths never resolve against the execution directory, and
+    a script must not fall back to somebody's home folder.
     """
-    return _cfg(config, "base_dir", "/home/kulkoser")
+    root = _cfg(config, "base_dir")
+    if not root:
+        raise KeyError("config.json must set 'base_dir' (an absolute path)")
+    if not _os.path.isabs(str(root)):
+        raise ValueError(f"'base_dir' must be an absolute path, got '{root}'")
+    return str(root)
 
 
-def _histogram_root(config):
-    """<base_dir>/<data_folder>/histogram_data."""
+def _data_path(config):
+    """<base_dir>/<data_folder>; an absolute data_folder is used as it is."""
     data_folder = _cfg(config, "data_folder") or _cfg(config, "data_path")
     if not data_folder:
         raise KeyError("config.json must contain 'data_folder' or 'data_path'")
-    return _os.path.join(_data_root(config), data_folder, "histogram_data")
+    if _os.path.isabs(str(data_folder)):
+        return str(data_folder)
+    return _os.path.join(_data_root(config), str(data_folder))
+
+
+def _histogram_dir(config):
+    """<base_dir>/<data_folder>/histogram_data/<pixel selection>."""
+    return _os.path.join(_data_path(config), "histogram_data", _pixel_dirname(config))
 
 
 def _route_outputs(sources, local_dir=None, global_dir=None, global_subdir=""):
     """Copy finished artefacts to the platform's local and global folders.
 
-    The canonical copy always stays in the legacy data folder; these are the
-    extra copies the DAPLIS UI and the next pipeline step read.
+    The canonical copy always stays in the data folder; these are the extra
+    copies for the DAPLIS UI (local) and the batch export (global).
     """
     sources = [_Path(s) for s in sources if s is not None and _Path(s).exists()]
     if not sources:
@@ -383,7 +445,16 @@ def _route_outputs(sources, local_dir=None, global_dir=None, global_subdir=""):
 
 
 def _platform_env():
-    """Read the four platform environment variables."""
+    """Read the four platform environment variables.
+
+    Also makes stdout/stderr replace characters the job's encoding cannot
+    show, so a non-UTF-8 log never crashes a run part-way through.
+    """
+    for stream in (_sys.stdout, _sys.stderr):
+        try:
+            stream.reconfigure(errors="replace")
+        except (AttributeError, ValueError):
+            pass
     return {
         "worker_id": int(_os.environ.get("WORKER_ID", 0)),
         "num_of_chunks": int(_os.environ.get("NUM_WORKERS", 1)),
@@ -391,6 +462,9 @@ def _platform_env():
         "global_dir": _os.environ.get("GLOBAL_OUTPUT_PATH", None),
         "script_dir": _os.getcwd(),
     }
+
+
+# END OF WAMOS PLATFORM HANDSHAKE
 
 
 if __name__ == "__main__":
@@ -402,7 +476,7 @@ if __name__ == "__main__":
         _sys.exit(0)
     config = _load_config(env["script_dir"])
 
-    hist_root = _histogram_root(config)
+    hist_root = _os.path.join(_data_path(config), "histogram_data")
     # Step 3 writes next to the merged histogram it reads:
     # <pix>/merged_histogram_data/results/fits/lmfit
     fits_subdir = _os.path.join("merged_histogram_data", "results", "fits", "lmfit")

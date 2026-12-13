@@ -74,3 +74,24 @@ jobs:
         python -m pip install dist/*.whl "pytest>=7"
     - name: Run tests
       run: python -m pytest -q
+
+  sdist:
+    name: pytest against the built sdist
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.11"
+        cache: pip
+    # The source distribution must build a working package on its own: a
+    # file left out of MANIFEST.in or the package data fails here.
+    - name: Build and install the sdist
+      run: |
+        python -m pip install --upgrade pip build
+        python -m build --sdist
+        python -m pip install dist/*.tar.gz "pytest>=7"
+    - name: Run tests
+      run: python -m pytest -q

@@ -14,8 +14,8 @@ dist/
 downloads/
 eggs/
 .eggs/
-lib/
-lib64/
+/lib/
+/lib64/
 parts/
 sdist/
 var/
@@ -151,7 +151,8 @@ tests/test_data/results/
 tests/test_data/senpop_data/
 tests/test_data/cross_talk_data/
 
-# Occasional plots that may end up in GitHub folder
+# Occasional plots that may end up in GitHub folder; a figure meant
+# for the repository needs 'git add -f'
 *.png
 
 # Audit reports and plans stay local

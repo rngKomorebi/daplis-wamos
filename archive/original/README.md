@@ -1,3 +1,11 @@
+> **Note (daplis-wamos):** this is the README of the pre-optimisation
+> scripts, kept as it was. Two of its statements do not hold for the scripts
+> in this folder: only `_3_worker_fit_combined.py` exits early on workers
+> other than 0 (the other "single job" scripts do the whole job on every
+> worker), and `GLOBAL_OUTPUT_PATH` is not read by any step. The live
+> scripts and their documentation are in `src/daplis_wamos/workers/` and the
+> top-level README.
+
 # wamos — master-app port of the daplis-ca cluster functions
 
 Same analysis as `functions/cluster/workers`, repackaged for the master app

@@ -1,5 +1,5 @@
-# archive/: reference copies of the pre-optimisation scripts, kept byte for
-# byte so they can be diffed against the live ones - never reformatted.
+# archive/: reference copies of the pre-optimisation scripts, kept as they
+# were imported (line endings converted to LF) - never reformatted.
 exclude: ^archive/
 repos:
 -   repo: https://github.com/pre-commit/pre-commit-hooks

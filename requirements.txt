@@ -4,4 +4,4 @@ daplis>=1.4.0
 lmfit>=1.2.2
 matplotlib>=3.9.0
 numba>=0.60.0
-numpy>=1.22.4
+numpy>=1.23

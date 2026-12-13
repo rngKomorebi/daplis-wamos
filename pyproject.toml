@@ -26,15 +26,18 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Physics",
 ]
 
-# What the worker scripts import. Lower bounds only, as in daplis; the
-# cluster environment the scripts were developed on had daplis 1.4.0,
-# numpy 2.0.2, numba 0.60.0, lmfit 1.2.2 and matplotlib 3.9.4.
+# What the worker scripts import. Lower bounds only, as in daplis. The
+# cluster environment the scripts were developed on reported daplis 1.4.0,
+# numpy 2.0.2, numba 0.60.0, lmfit 1.2.2 and matplotlib 3.9.4. From daplis
+# only step 1 imports anything (the calibration loader and two pixel-list
+# helpers, the same in 1.4.0 to 1.5.0); the senpop rates no longer come from
+# daplis. numpy 1.23 is what matplotlib 3.9 needs.
 dependencies = [
     "daplis>=1.4.0",
     "lmfit>=1.2.2",
     "matplotlib>=3.9.0",
     "numba>=0.60.0",
-    "numpy>=1.22.4",
+    "numpy>=1.23",
 ]
 
 [project.optional-dependencies]
@@ -100,13 +103,8 @@ convention = "numpy"
 [tool.ruff.lint.per-file-ignores]
 # Tests document themselves through their names; docstrings are optional.
 "tests/*" = ["D1"]
-# The workers came over from daplis-ca as they were. Until they are cleaned
-# up (duplication and lint), only the checks that catch
-# real errors - undefined names, syntax, invalid escapes - gate CI for them.
-# Remove entries from this list as each script is tidied.
-"src/daplis_wamos/workers/*" = [
-    "D", "I", "UP", "E", "B",
-    "F401",  # unused imports
-    "F541",  # f-string without placeholders
-    "F811",  # redefined import
-]
+# The workers are standalone scripts: each carries its own copy of the
+# platform handshake, imports included, in the middle of the file (E402,
+# and import sorting across the whole file, I). Their docstrings are notes
+# for the reader, not API documentation (D).
+"src/daplis_wamos/workers/*" = ["D", "I", "E402"]

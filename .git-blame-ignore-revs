@@ -1,0 +1,6 @@
+# Formatting-only commits, skipped by `git blame`
+# (git config blame.ignoreRevsFile .git-blame-ignore-revs; GitHub reads it
+# on its own).
+
+# Format the package and tests with black 23.1.0
+463be0682609ab9abc8bff6862028eb5c17ca8e0
