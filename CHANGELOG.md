@@ -9,6 +9,29 @@ Letters and numbers in brackets (D1, T5, …) are the finding ids of the code
 audit of 2026-12-12; the audit report itself is kept outside the repository.
 
 
+## [Unreleased]
+
+### Added
+
+- **Dither** in step 1 (`"dither": true` in `common`, off by default). The
+  TDC calibration gives each fine code one time, the right edge of its
+  interval, so calibrated times form a discrete comb; binned on the uniform
+  17.86 ps grid it makes a 2.5 ns pattern in the delta-t histograms even
+  with a perfect calibration. With dither every photon gets a time drawn
+  uniformly inside its code's interval instead. On daplis' bundled
+  calibration (B7d #28) and photons with uniform arrival times, the 2.5 ns
+  folded histogram goes from chi2/dof 24 (49 % peak to peak) to 0.9. The
+  draws are seeded by file, pixel and `dither_seed`, so reruns and any split
+  over workers give the same counts. A dithered run writes to
+  `<pixels>_dither`, and steps 2-5 follow it there; step 5 collects plain
+  and dithered folders separately. It is independent of
+  `correct_histogram`, so all four combinations can be compared.
+- `scripts/compare_dither.py`: fits the pairs with the most counts four
+  ways (plain or dithered, with or without the correction) from the two
+  merged files, and plots how much 2.5 ns comb is left and how the fits
+  compare.
+
+
 ## [0.1.0] - 2026-12-14
 
 ### Fixed

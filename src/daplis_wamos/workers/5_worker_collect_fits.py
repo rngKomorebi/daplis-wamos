@@ -424,11 +424,16 @@ def _pixels_tag(left, right):
 
 
 def _pixel_dirname(config):
-    """The '<left>x<right>' folder step 1 writes for the configured pixels."""
-    return _pixels_tag(
+    """The '<left>x<right>' folder step 1 writes for the configured pixels.
+
+    A dithered run ('dither': true in 'common') writes to
+    '<left>x<right>_dither', so it never mixes with a plain one.
+    """
+    name = _pixels_tag(
         _parse_range(_cfg(config, "pixels_left")),
         _parse_range(_cfg(config, "pixels_right")),
     )
+    return name + ("_dither" if _to_bool(_cfg(config, "dither", False)) else "")
 
 
 def _data_root(config):
@@ -520,8 +525,11 @@ if __name__ == "__main__":
     fits_subdir = _os.path.join("merged_histogram_data", "results", "fits", "lmfit")
     scope = str(_cfg(config, "scope", "all")).strip().lower()
 
+    dither = _to_bool(_cfg(config, "dither", False))
     if scope == "all":
-        # Every <pixel range> folder that step 3 has run in.
+        # Every <pixel range> folder that step 3 has run in, dithered ones
+        # or plain ones as 'dither' says: the two are never collected into
+        # one table.
         fit_dirs = sorted(
             (
                 d,
@@ -529,8 +537,10 @@ if __name__ == "__main__":
             )  # <pix>/merged_histogram_data/results/fits/lmfit
             for d in glob(_os.path.join(hist_root, "*", fits_subdir))
             if _os.path.isdir(d)
+            and _Path(d).parents[3].name.endswith("_dither") == dither
         )
-        out_dir = _os.path.join(hist_root, "results", "fits", "lmfit_collected")
+        collected = "lmfit_collected_dither" if dither else "lmfit_collected"
+        out_dir = _os.path.join(hist_root, "results", "fits", collected)
     elif scope == "current":
         pix_dir = _pixel_dirname(config)
         fit_dirs = [(_os.path.join(hist_root, pix_dir, fits_subdir), pix_dir)]

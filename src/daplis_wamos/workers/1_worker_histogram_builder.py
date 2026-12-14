@@ -23,6 +23,7 @@ for _var in (
 import glob
 import math
 import time
+import zlib
 from pathlib import Path
 
 
@@ -36,6 +37,8 @@ TDC_ROWS = 65
 # Two 32-bit words of absolute timestamp before every cycle, when the
 # acquisition was run with absolute timestamps on.
 ABS_HEADER_WORDS = 2
+# Folder suffix of a dithered run (must match _pixel_dirname)
+DITHER_SUFFIX = "_dither"
 
 
 def _load_mask(daughterboard_number: str, motherboard_number: str, params_dir: Path):
@@ -161,6 +164,7 @@ class DirectHistogramWorker:
         self.calibration_loaded = False
         self.calibration_matrix = None
         self.offset_array = None
+        self.code_widths = None
         self.pixel_to_coords = {}
 
         # Histogram bins (computed once)
@@ -202,6 +206,10 @@ class DirectHistogramWorker:
                 "The analysis cannot proceed without offset calibration."
             )
 
+        # daplis builds every row as cumsum(code counts) / total * 2500, so
+        # entry k is the right edge of fine code k in ps; the code covers
+        # [entry k-1, entry k), with entry -1 = 0.
+        self.code_widths = np.diff(self.calibration_matrix, axis=1, prepend=0.0)
         self.calibration_loaded = True
 
     def precompute_pixel_mappings(self, pixels: list[list[int]], pix_coor: np.ndarray):
@@ -241,18 +249,43 @@ class DirectHistogramWorker:
             return 0
         return int(np.int64(max_ts) * 2500 / 140)
 
+    def calibrate_codes(self, pixel: int, codes: np.ndarray, rng=None) -> np.ndarray:
+        """Times in ps of a pixel's TDC codes, offset included.
+
+        Without ``rng`` every photon of fine code k gets the code's
+        calibrated time, the right edge of its interval. With ``rng``
+        (dither) it gets a time drawn uniformly inside the interval, where
+        a random photon could have arrived: the calibrated times stop being
+        a discrete comb, so binning them on the uniform 17.86 ps grid no
+        longer makes a 2.5 ns pattern in the delta-t histograms.
+        """
+        if not (self.calibration_loaded and self.calibration_matrix is not None):
+            if rng is not None:
+                raise ValueError("dither needs the calibration (code widths)")
+            return codes * 2500 // 140
+        coarse = (codes // 140) * 2500
+        fine_idx = codes % 140
+        fine = self.calibration_matrix[pixel, fine_idx]
+        if rng is not None:
+            fine = fine - rng.random(fine.size) * self.code_widths[pixel, fine_idx]
+        return coarse + fine + self.offset_array[pixel]
+
     def extract_pixel_data(
         self,
         raw: np.ndarray,
         pixels: list[list[int]],
         timestamps: int,
         cycle_spacing: float,
+        dither_seed=None,
     ) -> dict[int, np.ndarray]:
         """Calibrated, cycle-offset, sorted timestamps for every pixel.
 
         Cycle c is shifted by c * cycle_spacing; the spacing is the cycle
         length plus a gap wider than the delta window, so no pair is ever
-        formed across a cycle boundary.
+        formed across a cycle boundary. ``dither_seed`` (a sequence of ints,
+        e.g. [file hash, seed]) turns dither on; each pixel draws from its
+        own generator seeded with it plus the pixel number, so the result
+        does not depend on which other pixels are selected.
         """
         data_selected_pixels = {}
 
@@ -278,13 +311,10 @@ class DirectHistogramWorker:
                 # Cycle offset of each hit: cycle index * cycle spacing
                 offsets = (idx // timestamps).astype(np.int64) * int(cycle_spacing)
 
-                if self.calibration_loaded and self.calibration_matrix is not None:
-                    coarse = (data_cut // 140) * 2500
-                    fine_idx = data_cut % 140
-                    fine = self.calibration_matrix[pixel, fine_idx]
-                    data_cut = coarse + fine + self.offset_array[pixel]
-                else:
-                    data_cut = data_cut * 2500 // 140
+                rng = None
+                if dither_seed is not None:
+                    rng = np.random.default_rng([*dither_seed, int(pixel)])
+                data_cut = self.calibrate_codes(pixel, data_cut, rng)
 
                 data_cut = (data_cut + offsets).astype(np.float64)
                 # The sliding window needs sorted input on both sides of a
@@ -419,13 +449,20 @@ class DirectHistogramWorker:
         range_left: float = -20e3,
         range_right: float = 20e3,
         mem_budget_mb: float = None,
+        dither: bool = False,
+        dither_seed: int = 0,
     ):
         """Main processing function: raw data -> histograms directly.
 
         ``cycle_length`` (ps) overrides the per-file estimate (the file's
         largest timestamp). ``absolute_timestamps`` None tells the header
-        from the file size. Returns the path of the .npy written, or None
-        when ``skip_existing`` found this worker's output of the same run.
+        from the file size. ``dither`` spreads every photon uniformly over
+        its fine code (see calibrate_codes) and writes to the folder
+        <pixels>_dither, so dithered and plain runs never mix; the draws
+        are seeded by file name, pixel and ``dither_seed``, so a rerun and
+        any split over workers give the same counts. Returns the path of
+        the .npy written, or None when ``skip_existing`` found this
+        worker's output of the same run.
         """
 
         # Parameter validation
@@ -451,8 +488,12 @@ class DirectHistogramWorker:
             pixels = [sorted({int(p) for p in g}) for g in pixels]
         else:
             pixels = utils.pixel_list_transform(pixels)
+        if dither and not apply_calibration:
+            raise ValueError("dither needs apply_calibration (the code widths)")
         output_dir = os.path.join(
-            path, "histogram_data", _pixels_tag(pixels[0], pixels[1])
+            path,
+            "histogram_data",
+            _pixels_tag(pixels[0], pixels[1]) + (DITHER_SUFFIX if dither else ""),
         )
 
         # Get files and split among workers
@@ -506,6 +547,7 @@ class DirectHistogramWorker:
             "correct_pix_address": bool(correct_pix_address),
             "absolute_timestamps": absolute_timestamps,
             "cycle_length": cycle_length,
+            "dither": [bool(dither), int(dither_seed)],
         }
         signature = _run_signature(settings)
         print(f"Step-1 run {signature}: worker {worker_id} of {num_of_chunks}")
@@ -572,8 +614,11 @@ class DirectHistogramWorker:
                 empty_files.append(file)
             spacing = float(length) + 2.0 * window + 2500.0
 
+            seed = None
+            if dither:
+                seed = [zlib.crc32(os.path.basename(file).encode()), int(dither_seed)]
             data_selected_pixels = self.extract_pixel_data(
-                raw, pixels, timestamps, spacing
+                raw, pixels, timestamps, spacing, seed
             )
             del raw
 
@@ -752,11 +797,16 @@ def _pixels_tag(left, right):
 
 
 def _pixel_dirname(config):
-    """The '<left>x<right>' folder step 1 writes for the configured pixels."""
-    return _pixels_tag(
+    """The '<left>x<right>' folder step 1 writes for the configured pixels.
+
+    A dithered run ('dither': true in 'common') writes to
+    '<left>x<right>_dither', so it never mixes with a plain one.
+    """
+    name = _pixels_tag(
         _parse_range(_cfg(config, "pixels_left")),
         _parse_range(_cfg(config, "pixels_right")),
     )
+    return name + ("_dither" if _to_bool(_cfg(config, "dither", False)) else "")
 
 
 def _data_root(config):
@@ -977,7 +1027,17 @@ if __name__ == "__main__":
         "fresh_run": _to_bool(_cfg(config, "fresh_run", False)),
         "skip_existing": _to_bool(_cfg(config, "skip_existing", False)),
         "mem_budget_mb": float(_cfg(config, "mem_budget_gb", 3.5)) * 1024,
+        "dither": _to_bool(_cfg(config, "dither", False)),
+        "dither_seed": int(_cfg(config, "dither_seed", 0)),
     }
+    # Every step finds the folder from 'dither', so it must sit where every
+    # step reads it, not in this step's own section.
+    own = config.get(CONFIG_SECTION) or {}
+    if "dither" in own or "dither_seed" in own:
+        raise KeyError(
+            "Set 'dither' (and 'dither_seed') in 'common', not in "
+            f"'{CONFIG_SECTION}': steps 2-5 read it to find the folder."
+        )
 
     pix_dir = _pixel_dirname(config)
     print("=" * 70)

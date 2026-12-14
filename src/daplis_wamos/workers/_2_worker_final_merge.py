@@ -287,11 +287,16 @@ def _pixels_tag(left, right):
 
 
 def _pixel_dirname(config):
-    """The '<left>x<right>' folder step 1 writes for the configured pixels."""
-    return _pixels_tag(
+    """The '<left>x<right>' folder step 1 writes for the configured pixels.
+
+    A dithered run ('dither': true in 'common') writes to
+    '<left>x<right>_dither', so it never mixes with a plain one.
+    """
+    name = _pixels_tag(
         _parse_range(_cfg(config, "pixels_left")),
         _parse_range(_cfg(config, "pixels_right")),
     )
+    return name + ("_dither" if _to_bool(_cfg(config, "dither", False)) else "")
 
 
 def _data_root(config):

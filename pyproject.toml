@@ -108,3 +108,5 @@ convention = "numpy"
 # and import sorting across the whole file, I). Their docstrings are notes
 # for the reader, not API documentation (D).
 "src/daplis_wamos/workers/*" = ["D", "I", "E402"]
+# Interactive analysis scripts, run block by block
+"scripts/*" = ["D"]

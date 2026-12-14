@@ -36,7 +36,7 @@
   },
 
   "common": {
-    "_description": "Instrument + dataset identity. Read by every step. base_dir is required and must be absolute; 'data_folder' hangs off it, never off the execution directory (give data_folder an absolute path to bypass base_dir for one dataset). Pixel selections: '0-26', '0,5,26', '0-3,7'; a contiguous range names its folder as before ('0-26x0-255'), any other selection gets a folder of its own. params_dir holds masks/ and calibration_data/ (step 1 and the senpop builder).",
+    "_description": "Instrument + dataset identity. Read by every step. base_dir is required and must be absolute; 'data_folder' hangs off it, never off the execution directory (give data_folder an absolute path to bypass base_dir for one dataset). Pixel selections: '0-26', '0,5,26', '0-3,7'; a contiguous range names its folder as before ('0-26x0-255'), any other selection gets a folder of its own. params_dir holds masks/ and calibration_data/ (step 1 and the senpop builder). dither: step 1 spreads every photon uniformly over its TDC code instead of the code's calibrated edge, and writes to <pixels>_dither, which every step then reads; dither_seed picks another set of random draws. Keep both here, in common.",
     "base_dir": "/home/kulkoser",
     "data_folder": "2025.08.27,28,29-09.01",
     "pixels_left": "0-26",
@@ -45,7 +45,9 @@
     "motherboard_number": "#28",
     "firmware_version": "2212b",
     "timestamps": 1000,
-    "params_dir": "/home/kulkoser/LS2_params"
+    "params_dir": "/home/kulkoser/LS2_params",
+    "dither": false,
+    "dither_seed": 0
   },
 
   "step1_histogram_builder": {

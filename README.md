@@ -36,6 +36,7 @@ workers_dir()   # folder with the scripts and config.json
 | `src/daplis_wamos/workers/` | the worker scripts and the shared `config.json` |
 | `tests/` | pytest suite (`python -m pytest`) |
 | `archive/original/` | the pre-optimisation scripts, for reference; not shipped |
+| `scripts/` | interactive analysis scripts (e.g. `compare_dither.py`); not shipped |
 
 ## Known issues
 
@@ -135,6 +136,25 @@ be fitted (its parameters are then NaN). The parameters include `success` and
 `mu_at_bound`, `sigma_at_bound`: a fit with no real peak tends to put sigma on
 a bound. `SNR` is the peak height over the Poisson noise of the background in
 raw counts per bin, whatever `normalize` and `coarse_factor` are.
+
+### Dither
+
+The calibration gives every fine code of a pixel one time, the right edge of
+the code's interval; the intervals are unequal (0 to ~90 ps for daplis' B7d
+#28 calibration). Binned on the uniform 17.86 ps grid, those discrete times
+make a pattern that repeats every 2.5 ns, even with a perfect calibration.
+`"dither": true` in `common` (off by default) gives every photon a time drawn
+uniformly inside its code's interval instead, where a random photon could
+have arrived; that pattern goes away and what remains of the 2.5 ns
+structure is calibration error. The draws are seeded by file, pixel and
+`dither_seed`, so a rerun or another split over workers gives the same counts.
+
+A dithered run writes to `histogram_data/<pixels>_dither`; steps 2-5 read
+`dither` from `common` and follow it, and step 5 collects plain and dithered
+folders separately. Dither and `correct_histogram` are independent, so both
+runs can be fitted with and without the correction.
+`scripts/compare_dither.py` does that for the pairs with the most counts and
+plots the comb left in each.
 
 ### Step-1 runs and the merge
 
