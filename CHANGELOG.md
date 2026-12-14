@@ -9,7 +9,7 @@ Letters and numbers in brackets (D1, T5, …) are the finding ids of the code
 audit of 2026-12-12; the audit report itself is kept outside the repository.
 
 
-## [Unreleased]
+## [0.1.0] - 2026-12-14
 
 ### Fixed
 
