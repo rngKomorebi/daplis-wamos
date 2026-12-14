@@ -33,9 +33,10 @@ merge or step 4). Outputs into results/fits/lmfit_combined/:
     <output_tag>_corrected.png    — summed histogram   (save_plots: true)
     <output_tag>_lmfit.png        — fit plot           (save_plots: true)
 
-The bin-efficiency correction is applied per column *before* summing: the
-correction profile is derived from each column's own off-peak windows, so
-it describes that pair's TDCs and does not carry over to another pair.
+The bin-efficiency correction is applied to the sum, from the sum's own
+off-peak windows: one pair alone rarely has the counts for a profile that is
+not mostly noise. With align_peaks each column is corrected on its own
+before it is moved, and only columns with a significant peak are moved.
 """
 import os
 
@@ -57,10 +58,6 @@ from matplotlib.backends.backend_agg import FigureCanvasAgg as _FigureCanvasAgg
 from matplotlib.figure import Figure as _Figure
 
 FITS_SUBDIR = os.path.join("results", "fits", "lmfit_combined")
-
-
-def _gaussian_bckg(x, C, mu, sigma, bckg):
-    return C * np.exp(-((x - mu) ** 2) / (2.0 * sigma**2)) + bckg
 
 
 def _label_variants(pix1, pix2):
@@ -115,36 +112,29 @@ def select_columns(available, combine_pairs):
     return keys, missing
 
 
-def _correction_profile(counts, window_masks, win_bins):
-    """Per-bin efficiency correction from a column's own off-peak windows."""
-    rows = []
-    for wmask in window_masks:
-        if wmask is None:
-            continue
-        cut = counts[wmask]
-        if cut.size == win_bins and cut.size > 0:
-            med = np.median(cut)
-            with np.errstate(divide="ignore", invalid="ignore"):
-                r = med / cut
-                r[~np.isfinite(r)] = 0.0
-            rows.append(r)
-    if not rows:
-        return None
-    return np.mean(np.vstack(rows), axis=0)
-
-
 def _stairs_edges(centers, width):
     """Bin edges around equally spaced bin centres."""
     return np.append(centers - width / 2.0, centers[-1] + width / 2.0)
 
 
-def _apply_correction(counts, corr, win_bins):
-    nblocks = counts.size // win_bins
-    if corr is None or nblocks == 0:
-        return counts
-    head = counts[: nblocks * win_bins].reshape(nblocks, win_bins)
-    tail = counts[nblocks * win_bins :]
-    return np.concatenate([(head * corr).reshape(-1), tail])
+def _significant_peak_shift(counts, centers, bw, mu_guess, mu_window, sigma_min):
+    """Bins to move a column so its peak sits on mu_guess, or None.
+
+    The peak is the highest point of the column smoothed over sigma_min,
+    within mu_guess +- mu_window; it counts only if it stands 5 sigma (of
+    Poisson noise) above the column's median, so a noise spike never
+    decides where a column goes.
+    """
+    box = max(1, int(round(sigma_min / bw)))
+    smooth = np.convolve(counts, np.ones(box), mode="same")
+    search = (centers >= mu_guess - mu_window) & (centers <= mu_guess + mu_window)
+    if not search.any():
+        return None
+    base = float(np.median(smooth))
+    k = int(np.argmax(np.where(search, smooth, -np.inf)))
+    if smooth[k] - base < 5.0 * np.sqrt(max(base, 1.0)):
+        return None
+    return int(round((mu_guess - centers[k]) / bw))
 
 
 def run_combined_fit(
@@ -235,22 +225,18 @@ def run_combined_fit(
     bins = np.array(data[keys[0]]["bins"], dtype=np.float64)
     bin_centers = 0.5 * (bins[:-1] + bins[1:])
     bw = float(bins[1] - bins[0])
-
-    # Window masks for the bin-efficiency correction — same geometry as step 3
-    window_ps = 2500.0
-    win_bins = max(1, int(round(window_ps / bw)))
-    window_masks = []
-    for start in np.arange(-20000.0, 20000.0, window_ps):
-        if start <= mu_guess < start + window_ps:
-            window_masks.append(None)
-        else:
-            window_masks.append(
-                (bin_centers >= start) & (bin_centers < start + window_ps)
-            )
+    exclude = _peak_region(mu_guess, mu_window, sigma_max)
 
     # -------------------------------------------------------------- combine
+    # Columns are summed raw and the sum is corrected once: a per-column
+    # profile is mostly noise at the counts a single pair has, and correcting
+    # each column first erased low-count columns. With align_peaks each
+    # column is corrected on its own before it is moved (moving it would
+    # shift its pattern against the others), where its counts allow.
+    counts_raw = np.zeros(bin_centers.size, dtype=np.float64)
     combined = np.zeros(bin_centers.size, dtype=np.float64)
-    used, skipped_empty, skipped_bins, shifts = [], [], [], {}
+    used, skipped_empty, skipped_bins, shifts, not_aligned = [], [], [], {}, []
+    correction_note = "off"
 
     for label in keys:
         entry = data[label]
@@ -263,31 +249,24 @@ def run_combined_fit(
         if counts.sum() == 0:
             skipped_empty.append(label)
             continue
+        counts_raw += counts
 
-        if correct_histogram:
-            counts = _apply_correction(
-                counts,
-                _correction_profile(counts, window_masks, win_bins),
-                win_bins,
-            )
-
-        # Optional: roll each column so its own peak sits on mu_guess before
-        # summing. Off by default — daplis pools the columns as they are, and
-        # aligning is only right when the per-pair delays are what you want
-        # removed rather than measured.
         if align_peaks:
-            search = (bin_centers >= mu_guess - mu_window) & (
-                bin_centers <= mu_guess + mu_window
+            if correct_histogram:
+                profile, phase, _ = _correction_profile(counts, bins, exclude)
+                counts = _apply_correction(counts, profile, phase)
+            shift_bins = _significant_peak_shift(
+                counts, bin_centers, bw, mu_guess, mu_window, sigma_min
             )
-            if search.any():
-                peak_x = bin_centers[search][np.argmax(counts[search])]
-                shift_bins = int(round((mu_guess - peak_x) / bw))
-                if shift_bins:
-                    counts = np.roll(counts, shift_bins)
-                    if shift_bins > 0:
-                        counts[:shift_bins] = 0.0
-                    else:
-                        counts[shift_bins:] = 0.0
+            if shift_bins is None:
+                not_aligned.append(label)
+            elif shift_bins:
+                counts = np.roll(counts, shift_bins)
+                if shift_bins > 0:
+                    counts[:shift_bins] = 0.0
+                else:
+                    counts[shift_bins:] = 0.0
+            if shift_bins is not None:
                 shifts[label] = shift_bins * bw
 
         combined += counts
@@ -300,20 +279,33 @@ def run_combined_fit(
         )
     if skipped_empty:
         print(f"Note: {len(skipped_empty)} empty column(s) skipped.")
+    if not_aligned:
+        print(
+            f"Note: {len(not_aligned)} column(s) have no significant peak near "
+            "mu_guess and were summed without moving them."
+        )
 
     if not used:
         raise ValueError("every selected column was empty or mis-binned")
 
-    print(f"Combined {len(used)} column(s), {combined.sum():.0f} counts total.")
+    if correct_histogram and align_peaks:
+        correction_note = "per column, before aligning"
+    elif correct_histogram:
+        profile, phase, correction_note = _correction_profile(combined, bins, exclude)
+        combined = _apply_correction(combined, profile, phase)
+    print(f"Correction: {correction_note}")
+
+    print(f"Combined {len(used)} column(s), {counts_raw.sum():.0f} counts total.")
 
     # -------------------------------------------------------------- normalize
-    counts_raw = combined.copy()
     norm_median = 1.0
     if normalize:
         pos = combined[combined > 0]
         norm_median = np.median(pos) if pos.size > 0 else np.median(combined)
         if norm_median > 0:
             combined = combined / norm_median
+        else:
+            norm_median = 1.0
 
     # -------------------------------------------------------------- histogram plot
     if save_plots:
@@ -355,7 +347,6 @@ def run_combined_fit(
     mask_fit = (bin_centers >= fit_range_left) & (bin_centers <= fit_range_right)
     x_fit = bin_centers[mask_fit]
     y_fit = combined[mask_fit]
-    raw_fit = counts_raw[mask_fit]
 
     mask_disp = (bin_centers >= range_left) & (bin_centers <= range_right)
     x_disp = bin_centers[mask_disp]
@@ -379,49 +370,32 @@ def run_combined_fit(
         m = (y_fit.size // coarse_factor) * coarse_factor
         x_fit = x_fit[:m]
         y_fit = y_fit[:m]
-        raw_fit = raw_fit[:m]
         y_fit = np.add.reduceat(y_fit, np.arange(0, m, coarse_factor)) / coarse_factor
-        raw_fit = np.add.reduceat(raw_fit, np.arange(0, m, coarse_factor))
         x_fit = np.add.reduceat(x_fit, np.arange(0, m, coarse_factor)) / coarse_factor
-
-    # Poisson weights from the summed raw counts, before normalization
-    with np.errstate(divide="ignore", invalid="ignore"):
-        fit_weights = np.where(
-            raw_fit > 0, coarse_factor * norm_median / np.sqrt(raw_fit), 0.0
-        )
+    raw_scale = norm_median * coarse_factor
 
     # -------------------------------------------------------------- lmfit
     lm_model = lmfit.Model(_gaussian_bckg)
-    bckg_est = float(np.median(y_fit))
-    _search = (x_fit >= mu_guess - mu_window) & (x_fit <= mu_guess + mu_window)
-    mu_init = (
-        float(x_fit[_search][np.argmax(y_fit[_search])]) if _search.any() else mu_guess
-    )
-    c_frac = c_window / 100.0
-    c_bound = bckg_est * c_frac
-    params = lm_model.make_params(
-        C=dict(value=bckg_est * (c_frac * 0.5), min=-c_bound, max=c_bound),
-        mu=dict(value=mu_init, min=mu_guess - mu_window, max=mu_guess + mu_window),
-        sigma=dict(value=0.5 * (sigma_min + sigma_max), min=sigma_min, max=sigma_max),
-        bckg=dict(value=bckg_est, min=0.0),
-    )
-
     try:
-        result = lm_model.fit(y_fit, params, x=x_fit, weights=fit_weights, max_nfev=200)
+        result = _fit_peak(
+            lm_model,
+            x_fit,
+            y_fit,
+            raw_scale,
+            mu_guess,
+            mu_window,
+            (sigma_min, sigma_max),
+            c_window,
+        )
     except Exception as exc:
         raise RuntimeError(f"could not fit the combined histogram: {exc}") from exc
 
     p = result.params
-    bckg_val = p["bckg"].value
-    bckg_err = p["bckg"].stderr or np.nan
-    _bckg_safe = bckg_val if bckg_val > 0 else 1.0
-    C_val = p["C"].value / _bckg_safe * 100.0
-    C_err = (p["C"].stderr or np.nan) / _bckg_safe * 100.0
-    mu_val = p["mu"].value
-    mu_err = p["mu"].stderr or np.nan
-    sig_val = p["sigma"].value
-    sig_err = p["sigma"].stderr or np.nan
-    SNR = p["C"].value / np.sqrt(bckg_val) if bckg_val > 0 else np.nan
+    params = _fit_summary_params(result, raw_scale)
+    C_val, C_err = params["C"], params["C_err"]
+    mu_val, mu_err = params["mu"], params["mu_err"]
+    sig_val, sig_err = params["sigma"], params["sigma_err"]
+    bckg_val, SNR = params["bckg"], params["SNR"]
     residuals = y_fit - result.best_fit
     residuals_disp = y_disp - _gaussian_bckg(
         x_disp, p["C"].value, mu_val, sig_val, bckg_val
@@ -435,19 +409,9 @@ def run_combined_fit(
 
     # -------------------------------------------------------------- summary
     summary = {
-        "params": {
-            "C": C_val,
-            "C_err": C_err,
-            "mu": mu_val,
-            "mu_err": mu_err,
-            "sigma": sig_val,
-            "sigma_err": sig_err,
-            "bckg": bckg_val,
-            "bckg_err": bckg_err,
-            "chi2red": result.redchi,
-            "nfree": result.nfree,
-            "SNR": SNR,
-        },
+        "status": "ok",
+        "correction": correction_note,
+        "params": params,
         "combined": {
             "pairs": used,
             "n_pairs": len(used),
@@ -458,6 +422,7 @@ def run_combined_fit(
             "skipped_bins": skipped_bins,
             "align_peaks": align_peaks,
             "shifts_ps": shifts,
+            "not_aligned": not_aligned,
         },
         "arrays": {
             "x_fit": x_fit.copy(),
@@ -784,6 +749,174 @@ def _open_merged(path):
 
 
 # END OF MERGED HISTOGRAM READER
+
+
+# ============================================================================
+# BIN-EFFICIENCY CORRECTION AND PEAK FIT
+# ============================================================================
+# Shared by step 3 and fit_combined; the two copies must stay identical
+# (tests/test_handshake.py checks them).
+#
+# Correction. The random-coincidence background is flat apart from a pattern
+# that repeats every 2.5 ns (one TDC period). The pattern is measured on the
+# 2.5 ns windows of the grid -20 ns + k * 2.5 ns that lie whole inside the
+# histogram and clear of the peak region mu_guess +- (mu_window +
+# 3 sigma_max): profile[phase] = sum over windows of the counts at that
+# phase / sum over windows of their mean. Each bin is then divided by the
+# profile at its own phase on that same grid. Sums, not averages of ratios,
+# so empty bins and low counts do not bias it; below MIN_PROFILE_COUNTS per
+# phase bin the profile is mostly noise and the correction is skipped.
+#
+# Fit. Gaussian on a flat background, lmfit, bounded parameters. Weights come
+# from the model (one Neyman pass, then two passes weighted by the fitted
+# model), which removes most of the low-count bias of weights from the
+# observed counts.
+# ============================================================================
+
+CORRECTION_PERIOD_PS = 2500.0
+CORRECTION_GRID_START_PS = -20000.0
+MIN_PROFILE_COUNTS = 10.0
+
+
+def _gaussian_bckg(x, C, mu, sigma, bckg):
+    return C * np.exp(-((x - mu) ** 2) / (2.0 * sigma**2)) + bckg
+
+
+def _peak_region(mu_guess, mu_window, sigma_max):
+    """The delta-t span kept out of the correction profile."""
+    half = mu_window + 3.0 * sigma_max
+    return mu_guess - half, mu_guess + half
+
+
+def _correction_profile(counts, bins, exclude):
+    """(profile, phase of every bin, note). profile is None when skipped.
+
+    ``exclude`` is the (lo, hi) span of the peak region.
+    """
+    bw = float(bins[1] - bins[0])
+    per = CORRECTION_PERIOD_PS / bw
+    n_phase = int(round(per))
+    pos = (bins[:-1] - CORRECTION_GRID_START_PS) / bw
+    if abs(per - n_phase) > 1e-6 or np.max(np.abs(pos - np.round(pos))) > 1e-3:
+        return None, None, "bins are not on the 2.5 ns grid; correction skipped"
+    step = np.round(pos).astype(np.int64)
+    phase = step % n_phase
+    window = step // n_phase
+    sums = np.zeros(n_phase)
+    means = 0.0
+    n_windows = 0
+    for w in np.unique(window):
+        sel = window == w
+        if sel.sum() != n_phase:
+            continue  # not whole inside the histogram
+        start = CORRECTION_GRID_START_PS + w * CORRECTION_PERIOD_PS
+        if start < exclude[1] and start + CORRECTION_PERIOD_PS > exclude[0]:
+            continue  # overlaps the peak region
+        sums[phase[sel]] += counts[sel]
+        means += counts[sel].mean()
+        n_windows += 1
+    if n_windows == 0:
+        return None, phase, "no off-peak 2.5 ns window; correction skipped"
+    if sums.mean() < MIN_PROFILE_COUNTS:
+        note = (
+            f"{sums.mean():.1f} off-peak counts per phase bin (< "
+            f"{MIN_PROFILE_COUNTS:.0f}); correction skipped"
+        )
+        return None, phase, note
+    profile = sums / means
+    return profile, phase, f"profile from {n_windows} windows"
+
+
+def _apply_correction(counts, profile, phase):
+    """Divide every bin by the profile at its phase (bins at a phase with
+    no counts at all are left as they are)."""
+    if profile is None:
+        return counts
+    factor = profile[phase]
+    good = factor > 0
+    out = np.array(counts, dtype=np.float64)
+    out[good] = out[good] / factor[good]
+    return out
+
+
+def _fit_peak(lm_model, x, y, raw_scale, mu_guess, mu_window, sigma_bounds, c_window):
+    """Fit y (counts / raw_scale per fit bin); return the lmfit result.
+
+    Raises ValueError when the fit range holds no counts. Weights come from
+    the model: a first pass with Neyman weights (observed counts, at least
+    1), then two passes with the variance of the fitted model.
+    """
+    sigma_min, sigma_max = sigma_bounds
+    bckg_est = float(np.median(y))
+    if bckg_est <= 0:
+        bckg_est = float(np.mean(y))
+    if bckg_est <= 0:
+        raise ValueError("no counts in the fit range")
+    search = (x >= mu_guess - mu_window) & (x <= mu_guess + mu_window)
+    mu_init = float(x[search][np.argmax(y[search])]) if search.any() else mu_guess
+    c_frac = c_window / 100.0
+    c_bound = bckg_est * c_frac
+    params = lm_model.make_params(
+        C=dict(value=bckg_est * (c_frac * 0.5), min=-c_bound, max=c_bound),
+        mu=dict(value=mu_init, min=mu_guess - mu_window, max=mu_guess + mu_window),
+        sigma=dict(value=0.5 * (sigma_min + sigma_max), min=sigma_min, max=sigma_max),
+        bckg=dict(value=bckg_est, min=0.0),
+    )
+    y_raw = np.maximum(y * raw_scale, 1.0)
+    weights = raw_scale / np.sqrt(y_raw)
+    result = lm_model.fit(y, params, x=x, weights=weights, max_nfev=200)
+    for _ in range(2):
+        model_raw = np.maximum(result.best_fit * raw_scale, 0.1)
+        weights = raw_scale / np.sqrt(model_raw)
+        result = lm_model.fit(y, result.params, x=x, weights=weights, max_nfev=200)
+    return result
+
+
+def _fit_summary_params(result, raw_scale):
+    """The scalars of a fit, as step 5 collects them."""
+    p = result.params
+    bckg_val = p["bckg"].value
+    bckg_err = p["bckg"].stderr or np.nan
+    ok_bckg = bckg_val > 0
+    params = {
+        # C and its error in % of the background; NaN without a background
+        "C": p["C"].value / bckg_val * 100.0 if ok_bckg else np.nan,
+        "C_err": (p["C"].stderr or np.nan) / bckg_val * 100.0 if ok_bckg else np.nan,
+        "mu": p["mu"].value,
+        "mu_err": p["mu"].stderr or np.nan,
+        "sigma": p["sigma"].value,
+        "sigma_err": p["sigma"].stderr or np.nan,
+        "bckg": bckg_val,
+        "bckg_err": bckg_err,
+        "chi2red": result.redchi,
+        "nfree": result.nfree,
+        # Peak height over the Poisson noise of the background, in raw counts
+        # per fit bin, whatever normalize and coarse_factor are
+        "SNR": (
+            p["C"].value * np.sqrt(raw_scale) / np.sqrt(bckg_val) if ok_bckg else np.nan
+        ),
+        "success": float(bool(result.success)),
+        "nfev": float(result.nfev),
+    }
+    for name in ("C", "mu", "sigma"):
+        par = p[name]
+        span = par.max - par.min
+        at = min(abs(par.value - par.min), abs(par.max - par.value)) <= 1e-6 * span
+        params[f"{name}_at_bound"] = float(at)
+    return params
+
+
+def _nan_params():
+    """The summary scalars of a pair that could not be fitted."""
+    names = ["C", "C_err", "mu", "mu_err", "sigma", "sigma_err", "bckg"]
+    names += ["bckg_err", "chi2red", "nfree", "SNR", "success", "nfev"]
+    names += ["C_at_bound", "mu_at_bound", "sigma_at_bound"]
+    out = {name: np.nan for name in names}
+    out["success"] = 0.0
+    return out
+
+
+# END OF BIN-EFFICIENCY CORRECTION AND PEAK FIT
 
 
 if __name__ == "__main__":

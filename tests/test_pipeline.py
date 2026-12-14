@@ -13,6 +13,18 @@ import pytest
 from .conftest import run_script, write_config, write_dat
 
 T = 50
+# The injected peak of pair 5_30: 56 codes of delay plus the two pixels'
+# calibration offsets put it near +2.3 ns, a few hundred ps wide, about 20x
+# the background (real peaks are a few % of it).
+PEAK = {
+    "fit_range_left": -1000,
+    "fit_range_right": 5000,
+    "mu_guess": 2300.0,
+    "mu_window": 600.0,
+    "sigma_min": 20.0,
+    "sigma_max": 400.0,
+    "c_window": 10000.0,
+}
 
 
 def _ok(result):
@@ -34,17 +46,10 @@ def pipeline(tmp_path_factory):
         root,
         base,
         step1_histogram_builder={"range_left": -20000.0, "range_right": 20000.0},
-        step3_fit_lmfit={
-            "fit_range_left": -3000,
-            "fit_range_right": 3000,
-            "correct_histogram": False,
-            "coarse_factor": 8,
-        },
-        fit_combined={
-            "combine_pairs": {"left": "4-5", "right": "30-31"},
-            "correct_histogram": False,
-            "coarse_factor": 8,
-        },
+        # Correction on, no rebinning: under one count per bin, where the
+        # old correction erased the histograms and the fits failed.
+        step3_fit_lmfit=PEAK,
+        fit_combined=dict(PEAK, combine_pairs={"left": "4-5", "right": "30-31"}),
         step4_combine_datasets={"data_folders": ["data"], "combined_name": "both"},
         step5_collect_fits={"scope": "all", "hist2d": [["mu", "sigma"]]},
     )
@@ -79,7 +84,13 @@ def test_every_step_writes_its_outputs(pipeline):
     collected = data / "histogram_data" / "results" / "fits" / "lmfit_collected"
     with open(collected / "fit_summary_all.pkl", "rb") as fh:
         table = pickle.load(fh)
+    # Every pair has a summary, fitted or not, and step 5 counts them all
     assert table["meta"]["n_pairs"] == len(summaries)
+    statuses = set(table["params"]["status"])
+    assert statuses <= {"ok", "fit_failed", "no_bins"}
+    with open(merged / "results/fits/lmfit/5_30_fit_summary.pkl", "rb") as fh:
+        peak = pickle.load(fh)
+    assert peak["status"] == "ok" and peak["params"]["C"] > 10
     assert (collected / "fit_summary_all_map_C.png").is_file()
 
 
@@ -92,13 +103,7 @@ def test_step_4_output_can_be_fitted(pipeline):
         root,
         base,
         common={"data_folder": "combined/both"},
-        step3_fit_lmfit={
-            "fit_range_left": -3000,
-            "fit_range_right": 3000,
-            "correct_histogram": False,
-            "coarse_factor": 8,
-            "save_plots": False,
-        },
+        step3_fit_lmfit=dict(PEAK, save_plots=False),
     )
     r = _ok(run_script("3_worker_fit_lmfit.py", root))
     assert "final_histograms.npz" in r.stdout

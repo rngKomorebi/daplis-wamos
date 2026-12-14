@@ -14,8 +14,15 @@ Outputs, in ``results/fits/lmfit_collected/``:
   <output_tag>_hist2d_<a>_<b>.png — 2-D histogram of param a vs param b
 
 Only the scalar fit parameters are kept (C, mu, sigma, bckg, their errors,
-chi2red, nfree, SNR); the per-pair arrays (x_fit, residuals, display data)
-stay in the step-3 files. Errors lmfit could not estimate (None) become NaN.
+chi2red, nfree, SNR, and the flags success, nfev, C/mu/sigma_at_bound);
+the per-pair arrays (x_fit, residuals, display data) stay in the step-3
+files. Errors lmfit could not estimate (None) become NaN. "status" is "ok"
+for a fitted pair, otherwise why it could not be fitted (its parameters
+are NaN); meta counts them.
+
+Maps and 2-D histograms show fitted pairs only. min_abs_snr > 0 also
+leaves out pairs whose |SNR| is below it, and pairs whose sigma sits at a
+bound (fits with no real peak); the table keeps every pair.
 
 scope "all" collects from every <pixel range> folder under histogram_data/
 (the five pixel_chunking runs together cover the full sensor); "current"
@@ -83,6 +90,7 @@ def collect(found):
     keys = sorted(found)
     rows = []
     columns = []
+    statuses = []
     n_failed = 0
     for i, key in enumerate(keys):
         if i % 2000 == 0:
@@ -90,7 +98,8 @@ def collect(found):
         path, folder = found[key]
         try:
             with open(path, "rb") as fh:
-                params = pickle.load(fh)["params"]
+                summary = pickle.load(fh)
+            params = summary["params"]
         except Exception as e:
             print(f"  Warning - failed to read {path}: {e}")
             n_failed += 1
@@ -99,11 +108,13 @@ def collect(found):
             if name not in columns:
                 columns.append(name)
         rows.append((key, folder, params))
+        statuses.append(str(summary.get("status", "ok")))
 
     out = {
         "pix1": np.array([r[0][0] for r in rows], dtype=np.int32),
         "pix2": np.array([r[0][1] for r in rows], dtype=np.int32),
         "folder": np.array([r[1] for r in rows], dtype=str),
+        "status": np.array(statuses, dtype=str),
     }
     for name in columns:
         out[name] = np.array(
@@ -118,6 +129,17 @@ def _color_limits(values, percentiles):
         return None, None
     lo, hi = np.percentile(finite, percentiles)
     return (lo, hi) if hi > lo else (None, None)
+
+
+def _shown(cols, min_abs_snr):
+    """Rows the plots show: fitted pairs, optionally only clear peaks."""
+    keep = cols["status"] == "ok"
+    if min_abs_snr > 0:
+        if "SNR" in cols:
+            keep &= np.abs(cols["SNR"]) >= min_abs_snr
+        if "sigma_at_bound" in cols:
+            keep &= cols["sigma_at_bound"] != 1.0
+    return keep
 
 
 def plot_map(cols, param, out_path, percentiles, cmap):
@@ -212,6 +234,7 @@ def run_collect(
     hist2d_log=False,
     color_percentiles=(1, 99),
     cmaps=None,
+    min_abs_snr=0.0,
 ):
     """Collect step-3 summaries into one pickle and plot them.
 
@@ -231,6 +254,10 @@ def run_collect(
     n_pairs = cols["pix1"].size
     if n_pairs == 0:
         raise ValueError("Every summary file failed to load.")
+    n_not_fitted = int(np.sum(cols["status"] != "ok"))
+    if n_not_fitted:
+        reasons = sorted(set(cols["status"][cols["status"] != "ok"]))
+        print(f"  {n_not_fitted} pair(s) could not be fitted ({', '.join(reasons)})")
 
     os.makedirs(out_dir, exist_ok=True)
     written = []
@@ -243,6 +270,7 @@ def run_collect(
                 "meta": {
                     "n_pairs": n_pairs,
                     "n_failed": n_failed,
+                    "n_not_fitted": n_not_fitted,
                     "n_duplicates": n_dupes,
                     "source_dirs": [d for d, _ in fit_dirs],
                 },
@@ -252,14 +280,21 @@ def run_collect(
     written.append(pkl_path)
     print(f"OK: saved {n_pairs} pairs to {pkl_path}")
 
-    params = [c for c in cols if c not in ("pix1", "pix2", "folder")]
+    params = [c for c in cols if c not in ("pix1", "pix2", "folder", "status")]
+    keep = _shown(cols, min_abs_snr)
+    shown = {k: v[keep] for k, v in cols.items()}
+    if min_abs_snr > 0:
+        print(f"  Plots show {int(keep.sum())} pairs with |SNR| >= {min_abs_snr}")
+    if not keep.any():
+        print("  No fitted pair to plot.")
+        return written
 
     for p in maps:
         if p not in params:
             print(f"  Skipped map '{p}': not a fit parameter ({params})")
             continue
         path = os.path.join(out_dir, f"{output_tag}_map_{p}.png")
-        plot_map(cols, p, path, color_percentiles, cmaps.get(p, "viridis"))
+        plot_map(shown, p, path, color_percentiles, cmaps.get(p, "viridis"))
         written.append(path)
         print(f"OK: map {path}")
 
@@ -270,12 +305,15 @@ def run_collect(
             continue
         path = os.path.join(out_dir, f"{output_tag}_hist2d_{p_x}_{p_y}.png")
         if plot_hist2d(
-            cols, p_x, p_y, path, hist2d_bins, hist2d_log, color_percentiles
+            shown, p_x, p_y, path, hist2d_bins, hist2d_log, color_percentiles
         ):
             written.append(path)
             print(f"OK: 2-D histogram {path}")
 
-    print(f"Complete — pairs={n_pairs}, failed={n_failed}, " f"duplicates={n_dupes}")
+    print(
+        f"Complete — pairs={n_pairs}, not fitted={n_not_fitted}, "
+        f"unreadable={n_failed}, duplicates={n_dupes}"
+    )
     return written
 
 
@@ -527,6 +565,7 @@ if __name__ == "__main__":
             hist2d_log=_to_bool(_cfg(config, "hist2d_log", False)),
             color_percentiles=tuple(_cfg(config, "color_percentiles", [1, 99])),
             cmaps=dict(_cfg(config, "cmaps", {"mu": "RdBu_r"})),
+            min_abs_snr=float(_cfg(config, "min_abs_snr", 0.0)),
         )
     except (FileNotFoundError, ValueError) as e:
         print(f"CRITICAL ERROR: {e}")

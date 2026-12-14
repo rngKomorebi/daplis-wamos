@@ -13,6 +13,27 @@ audit of 2026-12-12; the audit report itself is kept outside the repository.
 
 ### Fixed
 
+- **The bin-efficiency correction** (D7, D8, D9, D29). The pattern is built
+  from sums over the off-peak 2.5 ns windows instead of averaging
+  median / count ratios, so empty bins no longer erase a histogram; it is
+  skipped below 10 counts per phase bin. Every window that overlaps
+  `mu_guess ± (mu_window + 3 sigma_max)` is left out, so the peak no longer
+  leaks into it (noise-free: 3.00 % fitted as 2.81 %, now 3.000 %). It is
+  applied by phase on the −20 ns + k × 2.5 ns grid, so a build range off the
+  grid is corrected correctly (±21 ns: 5.41 % and χ²_red 18, now 3.000 %).
+  fit_combined corrects the summed histogram instead of every column, and
+  its `total_counts` is the raw sum.
+- **The fit** (D10, D26, D12, D13, D14, D28). Weights come from the fitted
+  model (one Neyman pass, then two model-weighted ones): at 5 counts per bin
+  the background is unbiased (0.78 of the truth before). The contrast bound
+  uses the mean when the median bin is empty, so sparse pairs are fitted.
+  Every pair attempted gets a summary with a `status`; step 5 counts the
+  unfitted ones and plots only fitted pairs (`min_abs_snr` also leaves out
+  weak peaks and sigma at a bound). SNR no longer depends on `normalize`; a
+  non-positive background gives NaN contrast; `success`, `nfev` and
+  `*_at_bound` flags are stored.
+- **`align_peaks`** (D11) moves a column only when its peak stands 5 σ above
+  the column's noise; noise columns are summed where they are.
 - **Sensor population rates** (D31, D23). The builder now counts each pixel's
   valid timestamps itself and records the cycles it read and the largest
   timestamp it saw; the combiner computes rate = Σ counts ÷ (Σ cycles ×
@@ -91,16 +112,15 @@ audit of 2026-12-12; the audit report itself is kept outside the repository.
 
 ### Known issues
 
-The ones that change results, all in the bin-efficiency correction and the
-fit of step 3 and fit_combined:
-
-- The correction counts part of a peak at or just below `mu_guess = 0` as
-  background (D8), erases low-count histograms (D7), and is applied with the
-  wrong phase when the step-1 range is not on the 2.5 ns grid (D9).
-- Below about 20 counts per bin the fit weights bias the background low and
-  the contrast high (D10); pairs with an empty median bin cannot be fitted
-  and are missing from step 5 (D26).
-- `align_peaks` in fit_combined makes a peak out of noise (D11).
+- Fits of weak peaks (contrast within a few times its error) are poorly
+  determined: sigma often sits on a bound and C trades off against it, which
+  biases the mean C of such fits a little low (synthetic, 200 counts per
+  bin, true 5 %: 3.9 % with these weights and with the old ones). The
+  `*_at_bound` flags and `min_abs_snr` mark them.
+- The correction assumes the background pattern repeats every 2.5 ns;
+  structure that does not (cross-talk or afterpulsing near 0 ps, dead time
+  of pixels on one TDC) is not removed and goes into the fitted background
+  or peak.
 
 
 ## [0.1.0] - 2026-12-14

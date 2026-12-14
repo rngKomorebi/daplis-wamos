@@ -34,9 +34,16 @@ HELPERS = [
     "_write_json_atomic",
     "_worker_file_ok",
     "_select_worker_files",
-    # merged-histogram reader: step 3 and fit_combined
+    # merged-histogram reader, correction and fit: step 3 and fit_combined
     "_find_merged",
     "_open_merged",
+    "_gaussian_bckg",
+    "_peak_region",
+    "_correction_profile",
+    "_apply_correction",
+    "_fit_peak",
+    "_fit_summary_params",
+    "_nan_params",
     # raw-file reader and mask: step 1 and the senpop builder
     "read_cycles",
     "_load_mask",
