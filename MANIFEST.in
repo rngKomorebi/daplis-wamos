@@ -1,3 +1,13 @@
+# The version is read from CHANGELOG.md at build time (src/daplis_wamos/_version.py),
+# so the sdist must carry it. Do not remove this line.
+include CHANGELOG.md
+
+# setuptools_scm used to put every git-tracked file in the sdist. Without it
+# only what is named here (and the package itself) ships; keep the whole
+# test suite, not just the test_*.py files setuptools picks up by default.
+recursive-include tests *.py
+include requirements.txt
+
 include src/daplis_wamos/workers/config.json
 
 # The pre-optimisation scripts, kept in the repository for comparison;

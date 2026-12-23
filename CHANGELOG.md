@@ -32,7 +32,7 @@ audit of 2026-12-12; the audit report itself is kept outside the repository.
   compare.
 
 
-## [0.1.0] - 2026-12-14
+## [0.1.1] - 2026-12-14
 
 ### Fixed
 

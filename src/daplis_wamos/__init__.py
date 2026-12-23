@@ -11,12 +11,9 @@ makes them installable and lets you find them::
 
 from pathlib import Path
 
-try:
-    from importlib.metadata import PackageNotFoundError, version
-
-    __version__ = version("daplis_wamos")
-except PackageNotFoundError:  # running from a source tree that is not installed
-    __version__ = "0.0.0"
+# The version is read from CHANGELOG.md - its newest numbered heading - by
+# _version.py, and never edited by hand, here or anywhere else.
+from ._version import __version__  # noqa: F401
 
 
 def workers_dir() -> Path:

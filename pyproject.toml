@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=77", "wheel", "setuptools_scm>=8"]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -62,12 +62,13 @@ where = ["src"]
 # entry of its own to ship.
 "daplis_wamos.workers" = ["config.json"]
 
-[tool.setuptools_scm]
-# The version comes from the git tag. Only match well-formed release tags
-# ("v0.1.0"), as in daplis.
-git_describe_command = [
-    "git", "describe", "--dirty", "--tags", "--long", "--match", "v[0-9]*",
-]
+[tool.setuptools.dynamic]
+# CHANGELOG.md is the only place the version is written: its newest
+# '## [X.Y.Z]' heading. _version.py reads it, and setuptools loads that one
+# file here (not the package, so no dependency is needed at build time).
+# MANIFEST.in ships CHANGELOG.md in the sdist for the same reason.
+# To check the version locally: python src/daplis_wamos/_version.py
+version = { attr = "daplis_wamos._version.__version__" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

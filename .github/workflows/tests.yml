@@ -1,9 +1,16 @@
 name: Tests
 
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  # release.yml runs this whole workflow as its release gate.
+  workflow_call:
 
 concurrency:
-  group: tests-${{ github.ref }}
+  # github.workflow is the caller's name when the release workflow calls
+  # this, so the release gate and the ordinary run do not cancel each other.
+  group: tests-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 # Read-only token: nothing here writes to the repository.
@@ -36,6 +43,15 @@ jobs:
         # Every version the package claims support for in pyproject.toml.
         # Keep these two lists in step when you add or drop a version.
         python-version: ['3.9', '3.10', '3.11', '3.12']
+        # ubuntu-latest (26.04) has no Python 3.9 build: 3.9 is end-of-life.
+        # Test it on 24.04, the newest Ubuntu actions/python-versions builds
+        # it for, until 3.9 is dropped from requires-python.
+        exclude:
+          - os: ubuntu-latest
+            python-version: '3.9'
+        include:
+          - os: ubuntu-24.04
+            python-version: '3.9'
 
     steps:
     - uses: actions/checkout@v4

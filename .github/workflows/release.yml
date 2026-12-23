@@ -1,0 +1,182 @@
+name: Release
+
+# CHANGELOG.md is the only place a version is written. On every push to main
+# this reads its newest numbered heading ('## [1.2.3] - 2026-01-31') and, when
+# no tag 'v1.2.3' exists yet, runs the full test matrix, builds, and then
+# creates the tag and the GitHub Release with that section as its notes and
+# the wheel and sdist attached. Nobody types a tag. Nothing is uploaded to a
+# package index.
+#
+# Nothing is released when
+#   - the tag already exists (an ordinary push to main), or
+#   - '## [Unreleased]' still holds notes: give them a number first.
+#
+# So a release is: rename '## [Unreleased]' to '## [X.Y.Z] - <date>', merge
+# to main.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Read-only by default; only the jobs that need more ask for it.
+permissions:
+  contents: read
+
+# Two pushes in quick succession must not race to create the same tag.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  version:
+    name: Read version from CHANGELOG
+    # A manual run from another branch would release that branch.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      # Downstream jobs gate on 'release'. A mis-wired 'needs' reads it as an
+      # empty string, which is not 'true', so the failure mode is "nothing
+      # released" rather than "something released by accident".
+      version: ${{ steps.version.outputs.version }}
+      release: ${{ steps.version.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Decide whether this push is a release
+        id: version
+        run: |
+          version=$(python src/daplis_wamos/_version.py)
+          echo "CHANGELOG.md says: $version"
+          release=false
+          if [[ "$version" == *+* ]]; then
+            echo "::notice::Version $version - '## [Unreleased]' holds notes, so" \
+                 "nothing is released. Rename it to '## [X.Y.Z] - <date>' to release."
+          elif ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+((a|b|rc)[0-9]+)?(\.post[0-9]+)?$ ]]; then
+            echo "::error::'$version' is not a MAJOR.MINOR.PATCH version."
+            exit 1
+          else
+            # Fails the step on a network error instead of reading it as
+            # "no such tag".
+            found=$(git ls-remote --tags origin "refs/tags/v$version")
+            if [ -n "$found" ]; then
+              echo "::notice::v$version is already released - nothing to do."
+            else
+              release=true
+              echo "::notice::Releasing v$version."
+            fi
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+
+      # Fails here, before any test runs, if the section is empty.
+      - name: Extract release notes
+        if: steps.version.outputs.release == 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          python tools/changelog.py "$VERSION" > release-notes.md
+          cat release-notes.md
+
+      - uses: actions/upload-artifact@v4
+        if: steps.version.outputs.release == 'true'
+        with:
+          name: release-notes
+          path: release-notes.md
+          if-no-files-found: error
+
+  # The whole Tests workflow - lint and every OS and Python - not a subset.
+  test:
+    name: Test before release
+    needs: version
+    if: needs.version.outputs.release == 'true'
+    uses: ./.github/workflows/tests.yml
+
+  build:
+    name: Build distribution
+    needs: [version, test]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install build tooling
+        run: python -m pip install --upgrade build twine
+
+      - name: Build sdist and wheel
+        run: python -m build
+
+      - name: Check distribution metadata
+        run: twine check dist/*
+
+      # The version is read again here, from the tree that was just built,
+      # not taken from the 'version' job: the two must agree, and if
+      # CHANGELOG.md did not reach the sdist (MANIFEST.in) they will not.
+      - name: Verify built version matches CHANGELOG
+        run: |
+          expected=$(python src/daplis_wamos/_version.py)
+          built=$(ls dist/*.tar.gz | sed -E 's|.*-([^-]+)\.tar\.gz$|\1|')
+          echo "CHANGELOG says: $expected / built: $built"
+          if [ "$built" != "$expected" ]; then
+            echo "::error::Built version '$built' is not the CHANGELOG's '$expected'."
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  # Last, so the tag only ever marks a commit that passed the tests and built.
+  tag:
+    name: Tag and GitHub Release
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write  # creating the tag and the release
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          name: release-notes
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          name: dist
+          path: dist/
+
+      - name: Create the tag and the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          if [ -z "$VERSION" ]; then
+            echo "::error::No version reached this job - check its 'needs'."
+            exit 1
+          fi
+          {
+            cat release-notes.md
+            echo
+            echo "---"
+            echo "Install: download the wheel below, then"
+            echo "\`pip install daplis_wamos-$VERSION-py3-none-any.whl\`"
+          } > body.md
+          # a1 / b1 / rc1 are pre-releases.
+          flags=()
+          if [[ "$VERSION" =~ (a|b|rc)[0-9]+ ]]; then flags+=(--prerelease); fi
+          # The tag goes on the commit that was tested and built, not on
+          # whatever main points at by now.
+          gh release create "v$VERSION" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "v$VERSION" \
+            --notes-file body.md \
+            "${flags[@]}"
